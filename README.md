@@ -51,6 +51,16 @@ bash dotfiles/setup.sh
 - the status line, `~/.claude/statusline-command.sh`
 - the codex guard hook, `~/.claude/hooks/guard-codex-exec.py`, which refuses a `codex exec`
   that would hang waiting on stdin
+- `claude-resume`, at `~/.local/bin/claude-resume`. `claude --resume` lists only the sessions
+  started in the current folder. This lists every saved session from every folder, newest first,
+  with when it was last used, its folder, the name you gave it (`/rename` or `--name`) and the
+  title Claude Code made for it, and resumes the one you pick in the folder it started in. Words after it narrow the list to
+  sessions whose title or folder holds every word, in any case: `claude-resume invoice`. Running it
+  by name needs `~/.local/bin` on your `PATH`, and the report says when it isn't. It picks with
+  `fzf` when that is on `PATH` and it runs in a terminal, and with a numbered list otherwise.
+  Claude Code deletes session files older than `cleanupPeriodDays`, 30 days by default, so set
+  that in your overlay to keep more. On Windows, where `setup.sh` doesn't run, it runs from a
+  checkout with Python: `py bin\claude-resume`
 - the user instruction file, `~/.claude/CLAUDE.md`, from `claude/CLAUDE.md`, or from the file you
   name with `--user-instructions <file>`. The repo's file is a short sample of what such a file
   holds, to replace with your own. One you already have stays in its place
@@ -620,6 +630,7 @@ They run on fictional accounts: `alice`, the organization `acme`, `bob` and `car
 | Suite | What it catches |
 |---|---|
 | `tests/test_setup.sh` | a link that dangles, a machine-specific file created or left where it should not be, a run that is not repeatable, a hook that has stopped denying what it exists to deny, settings that grant a blanket permission, `--user-instructions`, the settings merge and drift stop, `--codex-instructions` and the `AGENTS.md` it generates, starter files, moving a checkout, someone's file being lost or replaced, and skills being installed |
+| `tests/test_claude_resume.py` | `claude-resume` against fake sessions and a stub `claude`: the title it picks, the order, the word filter, that the session resumes in its own folder, that a cancel, a bad answer, a missing folder or a missing `claude` starts nothing, a title the output can't encode, and the Windows launch, forced on, which waits for `claude` and returns its status |
 | `tests/test_guard_codex_exec.py` | the codex guard, running the real script in a subprocess. Every assertion is on the decision the hook returns, never its wording: searching a message for "deny" also matches a message explaining why something was allowed |
 | `tests/test_merge_settings.py` | the merge rules, the parsed comparison, and what counts as drift |
 | `tests/test_statusline.sh` | the status line at several terminal widths: the line count, no line overflowing, and the hostname first |

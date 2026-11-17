@@ -716,6 +716,7 @@ fi
 each_ordinary() {         # $1 = the function to call with a source and a destination
     "$1" "$DOTFILES/claude/statusline-command.sh" ~/.claude/statusline-command.sh
     "$1" "$DOTFILES/claude/hooks/guard-codex-exec.py" ~/.claude/hooks/guard-codex-exec.py
+    "$1" "$DOTFILES/bin/claude-resume" ~/.local/bin/claude-resume
     "$1" "$CLAUDE_MD_SOURCE" ~/.claude/CLAUDE.md
     "$1" "$DOTFILES/tmux/tmux.conf" ~/.tmux.conf
 }
@@ -840,6 +841,10 @@ place_file "$DOTFILES/claude/statusline-command.sh" ~/.claude/statusline-command
 # with the hook command pointing at a missing file on every Bash call.
 mkdir -p ~/.claude/hooks
 place_file "$DOTFILES/claude/hooks/guard-codex-exec.py" ~/.claude/hooks/guard-codex-exec.py
+
+# --- claude-resume: pick a session from any folder ---
+mkdir -p ~/.local/bin
+place_file "$DOTFILES/bin/claude-resume" ~/.local/bin/claude-resume
 
 # No git hooks are installed. The lines Claude Code adds to commits are a setting,
 # `attribution`, which the overlay can set. Installing a commit-msg hook means pointing
@@ -983,6 +988,7 @@ else
 fi
 echo "  ~/.claude/statusline-command.sh $sep $DOTFILES/claude/statusline-command.sh"
 echo "  ~/.claude/hooks/guard-codex-exec.py $sep $DOTFILES/claude/hooks/guard-codex-exec.py"
+echo "  ~/.local/bin/claude-resume $sep $DOTFILES/bin/claude-resume"
 report_unless_kept() {    # $1 = the name in the report, $2 = source
     case "$kept_files" in
         *"Kept your $1."*) ;;
@@ -1037,7 +1043,8 @@ fi
 # manager.
 missing=0
 command -v jq >/dev/null 2>&1 || { [ "$missing" -eq 0 ] && echo; echo "Missing: jq — the status line needs it."; missing=1; }
-command -v python3 >/dev/null 2>&1 || { [ "$missing" -eq 0 ] && echo; echo "Missing: python3 — the codex guard hook needs it."; missing=1; }
+command -v python3 >/dev/null 2>&1 || { [ "$missing" -eq 0 ] && echo; echo "Missing: python3 — the codex guard hook and claude-resume need it."; missing=1; }
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) [ "$missing" -eq 0 ] && echo; echo "Missing: ~/.local/bin on PATH — claude-resume runs by name only from there."; missing=1 ;; esac
 if [ ! -d ~/.tmux/plugins/tpm ]; then
     [ "$missing" -eq 0 ] && echo
     echo "Missing: the tmux plugin manager, which tmux.conf loads. To install:"

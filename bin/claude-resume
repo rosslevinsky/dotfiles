@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+r"""Pick a Claude Code session from any folder and resume it.
+
+`claude --resume` lists only the sessions started in the current folder, and a session must be
+resumed from the folder it started in. This lists every saved session, newest first, lets you
+pick one, then changes to that session's folder and runs `claude --resume <id>` there.
+
+  claude-resume                 pick from every session
+  claude-resume deck invoice    only sessions whose name, title or folder holds every word, in any case
+  claude-resume --list [words]  print the list and pick nothing
+
+The picker is fzf when it is on PATH and both input and output are a terminal, and a numbered
+list otherwise.
+
+Columns: LAST USED is when the session last changed; FOLDER is where it started and where it
+resumes; NAME is the name you gave it with /rename or --name, a column shown only when some
+session has one; TITLE is the title Claude Code made for it, else its first typed prompt.
+
+Sessions are read from $CLAUDE_CONFIG_DIR/projects, or ~/.claude/projects when that is unset.
+Each is one <session-id>.jsonl file in a folder named for the directory it started in. A
+session with no name, no title and no typed prompt, such as one that only ran a slash command,
+isn't listed, and nor is one with no recorded folder.
+
+Claude Code itself deletes session files older than `cleanupPeriodDays` in settings.json, 30
+days by default. This lists whatever files are there, of any age.
+
+On Windows, where setup.sh doesn't run, run it with Python from a checkout:
+`py bin\claude-resume`. There it starts claude as a child process and waits for it to exit,
+because Windows can't hand this process over to claude the way Mac and Linux do.
+
+Exit status: claude's own once it starts; otherwise 0 when the list prints, 1 when nothing is
+listed or picked, the session's folder is gone or claude can't be found, 2 for a usage error.
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import unicodedata
+from pathlib import Path
+
+GAP = "   "  # between columns
+FOLDER_MAX = 26
+NAME_MAX = 20
+TITLE_MIN = 20
+
+
+def projects_dir():
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(Path.home(), ".claude")
+    return Path(base) / "projects"
+
+
+def prompt_text(message):
+    """The typed text of a user message, or None for a tool result or a system message."""
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        # Text beside an image counts; a tool result has no text part.
+        parts = [p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text"]
+        if not parts:
+            return None
+        text = " ".join(parts)
+    else:
+        return None
+    text = " ".join(text.split())
+    # Slash commands, shell escapes and harness notices are recorded as user messages too.
+    if not text or text.startswith("<"):
+        return None
+    return text
+
+
+def read_session(path):
+    """One session's id, folder, title and last-modified time, or None when it has no prompt."""
+    custom = ai = first = cwd = None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            # Most lines are large tool results and replies; parse only the few that can matter.
+            if not ('"custom-title"' in line or '"ai-title"' in line
+                    or (first is None and '"type":"user"' in line)
+                    or (cwd is None and '"cwd"' in line)):
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            if cwd is None and isinstance(d.get("cwd"), str):
+                cwd = d["cwd"]
+            t = d.get("type")
+            if t == "custom-title" and d.get("customTitle"):
+                custom = d["customTitle"]
+            elif t == "ai-title" and d.get("aiTitle"):
+                ai = d["aiTitle"]
+            elif t == "user" and first is None and not d.get("isSidechain") and not d.get("isMeta"):
+                first = prompt_text(d.get("message"))
+    if not (custom or ai or first):
+        return None
+    return {
+        "id": path.stem,
+        "cwd": cwd,
+        "name": " ".join((custom or "").split()),
+        "title": " ".join((ai or first or "").split()),
+        "mtime": path.stat().st_mtime,
+    }
+
+
+def all_sessions():
+    root = projects_dir()
+    if not root.is_dir():
+        return []
+    found = []
+    for path in root.glob("*/*.jsonl"):
+        try:
+            s = read_session(path)
+        except OSError:
+            continue
+        if s and s["cwd"]:
+            found.append(s)
+    found.sort(key=lambda s: s["mtime"], reverse=True)
+    return found
+
+
+def short_folder(cwd):
+    home = str(Path.home())
+    if cwd == home:
+        return "~"
+    if cwd.startswith(home + os.sep):
+        return "~" + cwd[len(home):]
+    return cwd
+
+
+def char_cols(c):
+    """Terminal columns one character takes: emoji and East Asian ones take two, accents none."""
+    return 0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+
+
+def cols(text):
+    return sum(map(char_cols, text))
+
+
+def clip(text, width):
+    used = 0
+    for i, c in enumerate(text):
+        used += char_cols(c)
+        if used > width:
+            # Over: cut back until the ellipsis fits too.
+            out, used = text[:i], used - char_cols(c)
+            while out and used > width - 1:
+                used -= char_cols(out[-1])
+                out = out[:-1]
+            return out + "…"
+    return text
+
+
+def clip_left(text, width):
+    """A folder keeps its last part, which says the most."""
+    return "".join(reversed(clip("".join(reversed(text)), width)))
+
+
+def pad(text, width):
+    return text + " " * (width - cols(text))
+
+
+def table(sessions, used=0, fit=True):
+    """A header and one row per session. With fit, the title is cut to the terminal's width less
+    `used` columns; without it, for output a program reads, the title is whole."""
+    folders = [short_folder(s["cwd"]) for s in sessions]
+    folder_w = min(FOLDER_MAX, max(cols("FOLDER"), *map(cols, folders)))
+    names = any(s["name"] for s in sessions)
+    name_w = min(NAME_MAX, max(cols("NAME"), *(cols(s["name"]) for s in sessions))) if names else 0
+    fixed = len("YYYY-MM-DD HH:MM") + len(GAP) + folder_w + len(GAP) + (name_w + len(GAP) if names else 0)
+    total = shutil.get_terminal_size((120, 24)).columns - used
+    title_w = max(TITLE_MIN, total - fixed - 1) if fit else None
+
+    def line(when, folder, name, title):
+        cells = [when, pad(clip_left(folder, folder_w), folder_w)]
+        if names:
+            cells.append(pad(clip(name, name_w), name_w))
+        cells.append(clip(title, title_w) if title_w else title)
+        return GAP.join(cells).rstrip()
+
+    header = line(f"{'LAST USED':<16}", "FOLDER", "NAME", "TITLE")
+    rows = [line(time.strftime("%Y-%m-%d %H:%M", time.localtime(s["mtime"])), f, s["name"], s["title"])
+            for s, f in zip(sessions, folders)]
+    return header, rows
+
+
+def matches(s, words):
+    hay = f"{s['name']} {s['title']} {s['cwd']}".lower()
+    return all(w.lower() in hay for w in words)
+
+
+def pick_fzf(sessions):
+    # fzf draws a 2-column pointer before each line. The header goes in as the first line,
+    # so it lines up with the rows and can't be picked.
+    header, rows = table(sessions, used=2)
+    lines = "\n".join([f"-\t{header}"] + [f"{i}\t{r}" for i, r in enumerate(rows)])
+    proc = subprocess.run(
+        ["fzf", "--delimiter", "\t", "--with-nth", "2..", "--no-sort", "--layout", "reverse",
+         "--header-lines", "1", "--prompt", "session> "],
+        # fzf reads and writes UTF-8 whatever the system's code page is.
+        input=lines, stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
+    index = proc.stdout.strip().split("\t", 1)[0]
+    if proc.returncode != 0 or not index.isdigit():
+        return None
+    return sessions[int(index)]
+
+
+def pick_numbered(sessions):
+    width = len(str(len(sessions)))
+    header, rows = table(sessions, used=width + len(GAP))
+    print(f"{'#':>{width}}{GAP}{header}")
+    for i, r in enumerate(rows, 1):
+        print(f"{i:>{width}}{GAP}{r}")
+    try:
+        answer = input("Number to resume (Enter to cancel): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
+    if not answer:
+        return None
+    if not answer.isdigit() or not 1 <= int(answer) <= len(sessions):
+        print(f"claude-resume: not a number from 1 to {len(sessions)}: {answer}", file=sys.stderr)
+        return None
+    return sessions[int(answer) - 1]
+
+
+def resume(cwd, session_id, windows=(os.name == "nt")):
+    """Run `claude --resume <id>` in cwd. Returns only on Windows or when claude can't start."""
+    claude = shutil.which("claude")
+    if claude is None:
+        print("claude-resume: claude is not on PATH", file=sys.stderr)
+        return 1
+    # Found from this folder: a relative PATH entry would point elsewhere after the move.
+    claude = os.path.abspath(claude)
+    print(f"cd {short_folder(cwd)} && claude --resume {session_id}", file=sys.stderr)
+    if windows:
+        # os.exec* on Windows starts a new process and exits this one, so the shell takes the
+        # terminal back while claude is still using it. Wait for claude instead. Ctrl+C reaches
+        # every process on the console, and is claude's to handle, not this one's.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            return subprocess.run([claude, "--resume", session_id], cwd=cwd).returncode
+        except OSError as e:
+            print(f"claude-resume: could not run claude: {e}", file=sys.stderr)
+            return 1
+    os.chdir(cwd)
+    try:
+        os.execv(claude, [claude, "--resume", session_id])
+    except OSError as e:
+        print(f"claude-resume: could not run claude: {e}", file=sys.stderr)
+        return 1
+
+
+def main(argv):
+    # A title can hold any character, and output redirected on Windows uses a code page.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    args = list(argv)
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    list_only = False
+    if args and args[0] == "--list":
+        list_only = True
+        args = args[1:]
+    bad = [a for a in args if a.startswith("-")]
+    if bad:
+        print(f"claude-resume: unknown option {bad[0]}; see --help", file=sys.stderr)
+        return 2
+
+    sessions = [s for s in all_sessions() if matches(s, args)]
+    if not sessions:
+        where = projects_dir()
+        print(f"claude-resume: no sessions{' match' if args else ''} in {where}", file=sys.stderr)
+        return 1
+    if list_only:
+        id_w = max(len(s["id"]) for s in sessions)
+        # A person gets a header and titles cut to fit; a program gets rows with whole titles.
+        person = sys.stdout.isatty()
+        header, rows = table(sessions, used=id_w + len(GAP), fit=person)
+        if person:
+            print(f"{'SESSION ID':<{id_w}}{GAP}{header}")
+        for s, r in zip(sessions, rows):
+            print(f"{s['id']:<{id_w}}{GAP}{r}")
+        return 0
+
+    use_fzf = shutil.which("fzf") and sys.stdin.isatty() and sys.stdout.isatty()
+    chosen = pick_fzf(sessions) if use_fzf else pick_numbered(sessions)
+    if chosen is None:
+        return 1
+    if not os.path.isdir(chosen["cwd"]):
+        print(f"claude-resume: the session's folder is gone: {chosen['cwd']}", file=sys.stderr)
+        print(f"  To resume it anyway, recreate that folder and run claude --resume {chosen['id']} there.",
+              file=sys.stderr)
+        return 1
+    return resume(chosen["cwd"], chosen["id"])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

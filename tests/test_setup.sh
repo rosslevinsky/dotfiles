@@ -48,7 +48,7 @@ exits_with() { local want="$1"; shift; "$@" >/dev/null 2>&1; [ "$?" -eq "$want" 
 # HOME differs from it restates a precondition and proves nothing about what ran.
 live_snapshot() {
   for f in "$HOME/.claude/CLAUDE.md" "$HOME/.claude/settings.json" \
-           "$HOME/.claude/hooks/guard-codex-exec.py"; do
+           "$HOME/.claude/hooks/guard-codex-exec.py" "$HOME/.local/bin/claude-resume"; do
     printf '%s %s\n' "$f" "$(readlink "$f" 2>/dev/null || echo none)"
   done
   ls -1 "$HOME/.claude/skills" 2>/dev/null | sort
@@ -105,6 +105,11 @@ run_setup "$H"
 check "user CLAUDE.md resolves"        "resolves '$H/.claude/CLAUDE.md'"
 check "no user rules are installed"    "absent '$H/.claude/rules'"
 check "guard hook resolves"            "resolves '$H/.claude/hooks/guard-codex-exec.py'"
+check "claude-resume resolves"         "resolves '$H/.local/bin/claude-resume' && [ -x '$H/.local/bin/claude-resume' ]"
+OUT="$(env -i PATH="/usr/bin:/bin" HOME="$H" CLAUDE_SKILLS_DIR="$H/.claude/skills" bash "$DOTFILES/setup.sh" 2>&1)"
+check "a PATH without ~/.local/bin is reported" "printf '%s' \"\$OUT\" | grep -qF 'Missing: ~/.local/bin on PATH'"
+OUT="$(env -i PATH="$H/.local/bin:/usr/bin:/bin" HOME="$H" CLAUDE_SKILLS_DIR="$H/.claude/skills" bash "$DOTFILES/setup.sh" 2>&1)"
+check "  and one with it is not"        "! printf '%s' \"\$OUT\" | grep -qF 'Missing: ~/.local/bin on PATH'"
 check "settings.json is a real file"   "[ -f '$H/.claude/settings.json' ] && [ ! -L '$H/.claude/settings.json' ]"
 check "live HOME untouched"            "[ \"\$(cat $LIVE_SNAP)\" = \"\$(live_snapshot)\" ]"
 
@@ -199,7 +204,7 @@ HC="$(new_home)"; mkdir -p "$HC/repos"
 run_setup "$HC" --copy
 check "copy mode leaves no symlinks"   "[ \"\$(find '$HC' -type l | wc -l)\" -eq 0 ]"
 check "copy mode still creates files"  "[ -f '$HC/.claude/CLAUDE.md' ] && [ -f '$HC/.tmux.conf' ]"
-check "copy keeps the exec bit"        "[ -x '$HC/.claude/statusline-command.sh' ]"
+check "copy keeps the exec bit"        "[ -x '$HC/.claude/statusline-command.sh' ] && [ -x '$HC/.local/bin/claude-resume' ]"
 check "copy content matches source"    "cmp -s '$DOTFILES/claude/CLAUDE.md' '$HC/.claude/CLAUDE.md'"
 
 echo "== the two modes convert in both directions =="
