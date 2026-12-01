@@ -5,6 +5,28 @@ the month. So `v2026.11.0` is that month's first release, and `v2026.11.1` its s
 
 Each section says what someone using this setup would notice. The newest release is first.
 
+## [2026.12.0] - 2026-12-01
+
+- `boss` starts the boss session: Claude Code in your home folder, named boss, with the boss
+  skill's role loaded at launch and `/boss` as its first prompt. Use it to start the boss the
+  first time and after its tab was closed. On Linux, after a tmux restart the session comes back
+  with its role on its own, as long as the role's path holds only letters, digits and `. _ / ~ -`;
+  on macOS, run `boss` again. `setup.sh` installs it at `~/.local/bin/boss`.
+- tmux brings Claude Code back after a restart, in the session each pane had open. After each
+  tmux-resurrect save, `tmux-resurrect-claude` saves every pane running Claude Code as
+  `claude --resume <id>`, with its `--append-system-prompt-file` when it had one, and the sample
+  `tmux.conf` restores that command. `setup.sh` installs
+  it at `~/.local/bin/tmux-resurrect-claude`.
+- In tmux, each Claude Code or Codex session's tab shows what the session needs: red for a
+  permission prompt or a question, yellow for a finished turn that asked something, green for one
+  that didn't, and blue while it works, background shells and subagents included. A session
+  starts green, or on a resume the color of its last reply. `setup.sh` installs the hook at
+  `~/.claude/hooks/tmux-tab.sh`, and the base settings wire it for Claude Code. Where Codex is,
+  `setup.sh` also installs `~/.codex/hooks.json`; Codex runs it once you trust it in `/hooks`.
+- In the sample `tmux.conf`, the tab you are on is black on orange instead of green text. Tabs
+  have one space between them instead of two, and none once they don't all fit. Windows are
+  renumbered when one closes, so a window's number can change.
+
 ## [2026.11.3] - 2026-11-17
 
 - `claude-resume` lists your Claude Code sessions from every folder and resumes the one you pick

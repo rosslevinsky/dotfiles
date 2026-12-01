@@ -48,11 +48,15 @@ exits_with() { local want="$1"; shift; "$@" >/dev/null 2>&1; [ "$?" -eq "$want" 
 # HOME differs from it restates a precondition and proves nothing about what ran.
 live_snapshot() {
   for f in "$HOME/.claude/CLAUDE.md" "$HOME/.claude/settings.json" \
-           "$HOME/.claude/hooks/guard-codex-exec.py" "$HOME/.local/bin/claude-resume"; do
+           "$HOME/.claude/hooks/guard-codex-exec.py" "$HOME/.claude/hooks/tmux-tab.sh" \
+           "$HOME/.local/bin/claude-resume" "$HOME/.local/bin/tmux-resurrect-claude" \
+           "$HOME/.local/bin/boss"; do
     printf '%s %s\n' "$f" "$(readlink "$f" 2>/dev/null || echo none)"
   done
   ls -1 "$HOME/.claude/skills" 2>/dev/null | sort
   printf '%s %s\n' "$HOME/.codex/AGENTS.md" "$(readlink "$HOME/.codex/AGENTS.md" 2>/dev/null || echo none)"
+  printf '%s %s\n' "$HOME/.codex/hooks.json" "$(readlink "$HOME/.codex/hooks.json" 2>/dev/null || echo none)"
+  cksum < "$HOME/.codex/hooks.json" 2>/dev/null || echo none
   cksum < "$HOME/.codex/AGENTS.md" 2>/dev/null || echo none
   cksum < "$HOME/.codex/AGENTS.md" 2>/dev/null || echo none
   cksum < "$HOME/.codex/config.toml" 2>/dev/null || echo none
@@ -105,7 +109,10 @@ run_setup "$H"
 check "user CLAUDE.md resolves"        "resolves '$H/.claude/CLAUDE.md'"
 check "no user rules are installed"    "absent '$H/.claude/rules'"
 check "guard hook resolves"            "resolves '$H/.claude/hooks/guard-codex-exec.py'"
+check "tab-color hook resolves"        "resolves '$H/.claude/hooks/tmux-tab.sh'"
 check "claude-resume resolves"         "resolves '$H/.local/bin/claude-resume' && [ -x '$H/.local/bin/claude-resume' ]"
+check "tmux-resurrect-claude resolves" "resolves '$H/.local/bin/tmux-resurrect-claude' && [ -x '$H/.local/bin/tmux-resurrect-claude' ]"
+check "boss resolves"                  "resolves '$H/.local/bin/boss' && [ -x '$H/.local/bin/boss' ]"
 OUT="$(env -i PATH="/usr/bin:/bin" HOME="$H" CLAUDE_SKILLS_DIR="$H/.claude/skills" bash "$DOTFILES/setup.sh" 2>&1)"
 check "a PATH without ~/.local/bin is reported" "printf '%s' \"\$OUT\" | grep -qF 'Missing: ~/.local/bin on PATH'"
 OUT="$(env -i PATH="$H/.local/bin:/usr/bin:/bin" HOME="$H" CLAUDE_SKILLS_DIR="$H/.claude/skills" bash "$DOTFILES/setup.sh" 2>&1)"
@@ -204,7 +211,7 @@ HC="$(new_home)"; mkdir -p "$HC/repos"
 run_setup "$HC" --copy
 check "copy mode leaves no symlinks"   "[ \"\$(find '$HC' -type l | wc -l)\" -eq 0 ]"
 check "copy mode still creates files"  "[ -f '$HC/.claude/CLAUDE.md' ] && [ -f '$HC/.tmux.conf' ]"
-check "copy keeps the exec bit"        "[ -x '$HC/.claude/statusline-command.sh' ] && [ -x '$HC/.local/bin/claude-resume' ]"
+check "copy keeps the exec bit"        "[ -x '$HC/.claude/statusline-command.sh' ] && [ -x '$HC/.local/bin/claude-resume' ] && [ -x '$HC/.local/bin/tmux-resurrect-claude' ] && [ -x '$HC/.local/bin/boss' ]"
 check "copy content matches source"    "cmp -s '$DOTFILES/claude/CLAUDE.md' '$HC/.claude/CLAUDE.md'"
 
 echo "== the two modes convert in both directions =="
@@ -296,6 +303,30 @@ check "kept as it was"                  "[ \"\$(cat '$H6/.codex/AGENTS.md')\" = 
 H7="$(new_home)"; mkdir -p "$H7/.codex"
 CP_HOME="$H7" cp_setup --copy >/dev/null
 check "a new config.toml is created, and private" "[ -f '$H7/.codex/config.toml' ] && [ -z \"\$(find '$H7/.codex' -name config.toml -perm -004)\" ]"
+
+echo "== Codex: the tab-color hooks =="
+# plain, out_has and same_bytes come later in this file, so these use their own.
+cx_run() { local h="$1"; shift; OUT="$(env -i PATH="$PATH" HOME="$h" CLAUDE_SKILLS_DIR="$h/.claude/skills" bash "$DOTFILES/setup.sh" "$@" 2>&1)"; }
+cx_has() { case "$OUT" in *"$1"*) return 0 ;; esac; return 1; }
+CXH="$(new_home)"; mkdir -p "$CXH/.codex"; cx_run "$CXH"
+check "hooks.json links to the repo's"          "[ \"\$(readlink '$CXH/.codex/hooks.json')\" = '$DOTFILES/codex/hooks.json' ]"
+check "  its commands name the installed script" "resolves '$CXH/.claude/hooks/tmux-tab.sh' && grep -qF 'bash ~/.claude/hooks/tmux-tab.sh ' '$CXH/.codex/hooks.json'"
+check "  the report names it"                   "cx_has '  $CXH/.codex/hooks.json -> $DOTFILES/codex/hooks.json'"
+check "  and says to trust it in /hooks"        "cx_has 'only once you trust them: open /hooks in Codex'"
+# tree_snap comes later in this file; snap (above) covers files and links, find the folders.
+cx_snap() { (cd "$1" && find . -type d | sort) && snap "$1"; }
+CXS="$(cx_snap "$CXH")"; cx_run "$CXH"
+check "the snapshot holds the hooks link"       "case \"\$CXS\" in *'./.codex/hooks.json -> $DOTFILES/codex/hooks.json'*) true ;; *) false ;; esac"
+check "a second run changes nothing"            "[ \"\$(cx_snap '$CXH')\" = \"\$CXS\" ]"
+CXO="$(new_home)"; mkdir -p "$CXO/.codex"; printf '{"hooks":{}}\n' > "$CXO/.codex/hooks.json"; cx_run "$CXO"
+check "one of your own is kept, byte-identical" "[ ! -L '$CXO/.codex/hooks.json' ] && [ \"\$(cat '$CXO/.codex/hooks.json')\" = '{\"hooks\":{}}' ] && absent '$CXO/.codex/hooks.json.pre-dotfiles'"
+check "  the report says so"                    "cx_has 'Kept your $CXO/.codex/hooks.json. The sample is at $DOTFILES/codex/hooks.json.'"
+check "  and doesn't ask you to trust ours"     "! cx_has 'open /hooks in Codex'"
+CXC="$(new_home)"; mkdir -p "$CXC/.codex"; cx_run "$CXC" --copy
+check "--copy makes it a copy"                  "[ ! -L '$CXC/.codex/hooks.json' ] && cmp -s '$DOTFILES/codex/hooks.json' '$CXC/.codex/hooks.json'"
+CXE="$(new_home)"; mkdir -p "$CXE/elsewhere"
+OUT="$(env -i PATH="$PATH" HOME="$CXE" CODEX_HOME="$CXE/elsewhere" CLAUDE_SKILLS_DIR="$CXE/.claude/skills" bash "$DOTFILES/setup.sh" 2>&1)"
+check "CODEX_HOME decides where it goes"        "resolves '$CXE/elsewhere/hooks.json' && absent '$CXE/.codex'"
 
 echo "== Codex: a machine without Codex gets no ~/.codex =="
 H8="$(new_home)"
@@ -988,13 +1019,13 @@ TMUX_SRC="$DOTFILES/tmux/tmux.conf"; CM_SRC="$DOTFILES/claude/CLAUDE.md"
 same_bytes() { cmp -s "$1" "$2" && [ ! -L "$2" ]; }
 backups() { find "$1" -name '*.pre-dotfiles*' | wc -l | tr -d ' '; }
 B1="$(new_home)"; mkdir -p "$B1/.claude/hooks" "$B1/repos"; KEEP="$(mktemp -d)"
-for d in .tmux.conf .claude/CLAUDE.md .claude/hooks/guard-codex-exec.py; do
+for d in .tmux.conf .claude/CLAUDE.md .claude/hooks/guard-codex-exec.py .claude/hooks/tmux-tab.sh; do
   printf 'my own %s\n' "$d" > "$B1/$d"; mkdir -p "$KEEP/$(dirname "$d")"; cp -p "$B1/$d" "$KEEP/$d"
 done
 printf 'elsewhere\n' > "$B1/theirs"; ln -s "$B1/theirs" "$B1/.claude/statusline-command.sh"
 plain "$B1"
 check "a run over someone's files exits 0"    "[ $RC -eq 0 ]"
-for d in .claude/hooks/guard-codex-exec.py; do
+for d in .claude/hooks/guard-codex-exec.py .claude/hooks/tmux-tab.sh; do
   check "~/$d is kept, byte-identical"        "same_bytes '$KEEP/$d' '$B1/$d.pre-dotfiles'"
   check "  the install went in"               "resolves '$B1/$d'"
   check "  and the report names both"         "out_has '$B1/$d -> $B1/$d.pre-dotfiles'"

@@ -701,8 +701,8 @@ fi
 #                                                        at the two files below
 #   anything else, with the flag                         refuses the run, before any write
 #
-# ~/.claude/CLAUDE.md and ~/.tmux.conf are files a person writes for themselves, and this
-# repo's versions are samples of them, so without the flag anything else there stays where it
+# ~/.claude/CLAUDE.md, ~/.tmux.conf and Codex's hooks.json are files a person writes for
+# themselves, and this repo's versions are samples of them, so without the flag anything else there stays where it
 # is, nothing is installed, and the report names the sample. Moving one aside would swap a
 # person's working setup for someone else's preferences. A stale copy of ours counts as theirs,
 # because its bytes are all there is to tell the two apart.
@@ -716,9 +716,13 @@ fi
 each_ordinary() {         # $1 = the function to call with a source and a destination
     "$1" "$DOTFILES/claude/statusline-command.sh" ~/.claude/statusline-command.sh
     "$1" "$DOTFILES/claude/hooks/guard-codex-exec.py" ~/.claude/hooks/guard-codex-exec.py
+    "$1" "$DOTFILES/claude/hooks/tmux-tab.sh" ~/.claude/hooks/tmux-tab.sh
     "$1" "$DOTFILES/bin/claude-resume" ~/.local/bin/claude-resume
+    "$1" "$DOTFILES/bin/tmux-resurrect-claude" ~/.local/bin/tmux-resurrect-claude
+    "$1" "$DOTFILES/bin/boss" ~/.local/bin/boss
     "$1" "$CLAUDE_MD_SOURCE" ~/.claude/CLAUDE.md
     "$1" "$DOTFILES/tmux/tmux.conf" ~/.tmux.conf
+    [ ! -d "$CODEX_DIR" ] || "$1" "$DOTFILES/codex/hooks.json" "$CODEX_DIR/hooks.json"
 }
 is_ours_as() {            # $1 = a source, $2 = destination
     if [ -L "$2" ]; then
@@ -836,15 +840,22 @@ mkdir -p ~/.claude
 place_file "$DOTFILES/claude/statusline-command.sh" ~/.claude/statusline-command.sh
 
 # --- Claude Code hooks ---
-# settings.json wires a PreToolUse hook at ~/.claude/hooks/guard-codex-exec.py, so the two
+# settings.json wires hooks at ~/.claude/hooks/guard-codex-exec.py and tmux-tab.sh, so they
 # install together. Settings naming a hook that isn't there leave the guard silently absent,
 # with the hook command pointing at a missing file on every Bash call.
 mkdir -p ~/.claude/hooks
 place_file "$DOTFILES/claude/hooks/guard-codex-exec.py" ~/.claude/hooks/guard-codex-exec.py
+place_file "$DOTFILES/claude/hooks/tmux-tab.sh" ~/.claude/hooks/tmux-tab.sh
 
 # --- claude-resume: pick a session from any folder ---
 mkdir -p ~/.local/bin
 place_file "$DOTFILES/bin/claude-resume" ~/.local/bin/claude-resume
+
+# --- tmux-resurrect-claude: tmux.conf's save hook, which brings Claude Code back in its session ---
+place_file "$DOTFILES/bin/tmux-resurrect-claude" ~/.local/bin/tmux-resurrect-claude
+
+# --- boss: starts the boss session with its role ---
+place_file "$DOTFILES/bin/boss" ~/.local/bin/boss
 
 # No git hooks are installed. The lines Claude Code adds to commits are a setting,
 # `attribution`, which the overlay can set. Installing a commit-msg hook means pointing
@@ -876,6 +887,15 @@ if [ -d "$CODEX_DIR" ]; then
     else
         codex_config=skipped
     fi
+fi
+
+# hooks.json runs the tab-color hook in Codex, from ~/.claude/hooks/tmux-tab.sh. Codex reads one
+# hooks.json per folder, so one of your own is kept, not moved aside: that would turn your
+# hooks off. Codex runs a hook only once you trust it in /hooks, and asks again when one changes.
+codex_hooks=""
+if [ -d "$CODEX_DIR" ]; then
+    place_unless_own "$DOTFILES/codex/hooks.json" "$CODEX_DIR/hooks.json" "$CODEX_DIR/hooks.json"
+    codex_hooks=1
 fi
 
 # AGENTS.md is built in a temporary file beside it and moved over it, so Codex never reads half
@@ -988,7 +1008,10 @@ else
 fi
 echo "  ~/.claude/statusline-command.sh $sep $DOTFILES/claude/statusline-command.sh"
 echo "  ~/.claude/hooks/guard-codex-exec.py $sep $DOTFILES/claude/hooks/guard-codex-exec.py"
+echo "  ~/.claude/hooks/tmux-tab.sh $sep $DOTFILES/claude/hooks/tmux-tab.sh"
 echo "  ~/.local/bin/claude-resume $sep $DOTFILES/bin/claude-resume"
+echo "  ~/.local/bin/tmux-resurrect-claude $sep $DOTFILES/bin/tmux-resurrect-claude"
+echo "  ~/.local/bin/boss $sep $DOTFILES/bin/boss"
 report_unless_kept() {    # $1 = the name in the report, $2 = source
     case "$kept_files" in
         *"Kept your $1."*) ;;
@@ -1002,6 +1025,9 @@ case "$codex_config" in
     none)    echo "  ($CODEX_DIR/config.toml left as it is: $DOTFILES/codex/config.toml sets no shared Codex keys)" ;;
     skipped) echo "  (Codex config not merged: python3 is missing)" ;;
 esac
+if [ -n "$codex_hooks" ]; then
+    report_unless_kept "$CODEX_DIR/hooks.json" "$DOTFILES/codex/hooks.json"
+fi
 case "$agents_state" in
     generated) echo "  $AGENTS: generated from $codex_names" ;;
     unchanged) echo "  ($AGENTS unchanged: already generated from $codex_names)" ;;
@@ -1010,6 +1036,10 @@ esac
 if [ -n "$kept_files" ]; then
     printf '%s\n' "$kept_files"
 fi
+case "$kept_files" in
+    *"Kept your $CODEX_DIR/hooks.json."*) ;;
+    *) [ -z "$codex_hooks" ] || echo "Codex runs the hooks in $CODEX_DIR/hooks.json only once you trust them: open /hooks in Codex." ;;
+esac
 if [ -n "$moved_aside" ]; then
     echo
     echo "Moved aside, because they were not this repo's. Nothing was deleted:$moved_aside"
@@ -1043,7 +1073,7 @@ fi
 # manager.
 missing=0
 command -v jq >/dev/null 2>&1 || { [ "$missing" -eq 0 ] && echo; echo "Missing: jq — the status line needs it."; missing=1; }
-command -v python3 >/dev/null 2>&1 || { [ "$missing" -eq 0 ] && echo; echo "Missing: python3 — the codex guard hook and claude-resume need it."; missing=1; }
+command -v python3 >/dev/null 2>&1 || { [ "$missing" -eq 0 ] && echo; echo "Missing: python3 — the codex guard hook, claude-resume and tmux-resurrect-claude need it."; missing=1; }
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) [ "$missing" -eq 0 ] && echo; echo "Missing: ~/.local/bin on PATH — claude-resume runs by name only from there."; missing=1 ;; esac
 if [ ! -d ~/.tmux/plugins/tpm ]; then
     [ "$missing" -eq 0 ] && echo

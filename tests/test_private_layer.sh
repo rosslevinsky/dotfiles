@@ -146,7 +146,7 @@ rules_linked() { local n; for n in "$@"; do [ "$(readlink "$R/$n.md")" = "$PRIV/
 check "  each rule is linked into ~/.claude/rules" "rules_linked B a c"
 check "  and nothing else is" "[ \"\$(LC_ALL=C ls -A '$R' | tr '\n' ' ')\" = 'B.md a.md c.md ' ]"
 check "  and the report names the rules and AGENTS.md" "said 'User rule linked:' && said '$R/a.md -> $PRIV/claude/rules/a.md' && said '$A: generated from'"
-check "  and nothing else is in the Codex folder" "[ \"\$(ls -A '$H/.codex')\" = AGENTS.md ]"
+check "  and nothing else is in the Codex folder but the tab-color hooks" "[ \"\$(LC_ALL=C ls -A '$H/.codex' | tr '\n' ' ')\" = 'AGENTS.md hooks.json ' ]"
 S0="$(tree_snap "$H")"; ST="$(stamp "$A")"; wrap "$H"
 check "a second run succeeds and changes nothing, AGENTS.md's mtime included" "[ $RC -eq 0 ] && [ \"\$(tree_snap '$H')\" = \"\$S0\" ] && [ \"\$(stamp '$A')\" = '$ST' ]" || show
 # A locale that sorts B after a would change the order, and so the file, from machine to machine.

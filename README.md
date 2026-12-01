@@ -51,6 +51,17 @@ bash dotfiles/setup.sh
 - the status line, `~/.claude/statusline-command.sh`
 - the codex guard hook, `~/.claude/hooks/guard-codex-exec.py`, which refuses a `codex exec`
   that would hang waiting on stdin
+- the tab-color hook, `~/.claude/hooks/tmux-tab.sh`. In tmux, it colors a Claude Code or Codex
+  session's tab by what the session needs: red while a permission prompt or a question waits for you, yellow when the
+  turn ended with a question, green when it ended without one, and blue while it works, including
+  after a turn ends with background shells or subagents still running. A new session starts green;
+  a resumed one starts the color its last reply would give. The tab you are on keeps
+  tmux's own style, which the tmux config sets to black on orange. Yellow and green are a guess, from a "?" in the last two
+  paragraphs of the final message. In Codex, Esc on a running turn turns it yellow. Sessions in
+  panes of one window share its tab, and the last event wins: one pane's finished turn can turn the
+  tab green while the other pane's prompt still waits. Give each session its own window. A
+  headless `claude -p` run started from a session leaves the tab alone, though it inherits the
+  pane. Outside tmux it does nothing. It needs `jq` for every color but blue
 - `claude-resume`, at `~/.local/bin/claude-resume`. `claude --resume` lists only the sessions
   started in the current folder. This lists every saved session from every folder, newest first,
   with when it was last used, its folder, the name you gave it (`/rename` or `--name`) and the
@@ -64,13 +75,45 @@ bash dotfiles/setup.sh
 - the user instruction file, `~/.claude/CLAUDE.md`, from `claude/CLAUDE.md`, or from the file you
   name with `--user-instructions <file>`. The repo's file is a short sample of what such a file
   holds, to replace with your own. One you already have stays in its place
-- `~/.tmux.conf`, a sample too. One you already have stays in its place
+- `~/.tmux.conf`, a sample too. One you already have stays in its place. Its tabs have one space
+  between them while they all fit, and none once they don't, so more of them show. The tab you
+  are on is black on orange. Windows are renumbered when one closes, so they always run 1 to N:
+  a script that names a window by its number can reach another window, so name it by its ID
+  (`@N`) instead
+- `tmux-resurrect-claude`, at `~/.local/bin/tmux-resurrect-claude`, which brings Claude Code back
+  after tmux restarts. The sample `tmux.conf` runs it after each tmux-resurrect save: for each pane
+  running Claude Code, it saves `claude --resume <id>` with the session that pane has open, and
+  restoring runs that command. A pane started with plain `claude`, switched with `/resume` or
+  `/clear`, or whose own process is Claude Code is saved the same way. It reads the session from
+  the file Claude Code writes for each running process, `~/.claude/sessions/<pid>.json`. That file
+  isn't documented, so if a Claude Code update changes it, panes are saved as tmux-resurrect saves
+  them and only an already-saved `claude --resume <id>` comes back. A session started with
+  `--append-system-prompt-file` keeps that flag, with the file's absolute path, so it keeps its
+  role past its next `/clear`. On macOS, where `ps` joins the arguments with spaces, the flag isn't
+  kept. Restore types the command into a shell, so of Claude Code commands it restores only those
+  two forms, and only a path of letters, digits and `. _ / ~ -` in a file that exists
+- `boss`, at `~/.local/bin/boss`, which starts the boss session, a Claude Code session that
+  coordinates the others through the boss skill. It runs Claude Code in your home folder, named
+  `boss`, with the skill's role loaded and `/boss` as its first prompt:
+  `claude -n boss --append-system-prompt-file ~/.claude/skills/boss/role.md "/boss"`. With
+  `CLAUDE_SKILLS_DIR` set, the role comes from `boss/role.md` there instead. The role is a system
+  prompt, which Claude Code takes only at launch, so a session started any other way runs
+  without it. Run `boss` in a tab of its own to start the boss the first time, and again after
+  its tab was closed. After tmux restarts or the machine reboots you don't need it:
+  `tmux-resurrect-claude` saved the session with its role file, and the restore resumes it with
+  both. That needs a role path of letters, digits and `. _ / ~ -` only, as for any role file. On
+  macOS the role file isn't saved, so run `boss` there again instead. Without the
+  skill, `boss` prints one line naming the missing `role.md` and exits 1, starting nothing. This
+  repo doesn't install skills: install the boss skill first
 - on a machine that has Codex (`~/.codex` exists), any keys `codex/config.toml` sets, set in place
   in `~/.codex/config.toml`. It isn't a link, because Codex writes its trusted-folder list into it.
   As shipped, `codex/config.toml` sets no key, so the file isn't touched. The merge only sets keys,
   so a key removed from `codex/config.toml` keeps its last value there
 - with `--codex-instructions <file>`, on a machine that has Codex, `~/.codex/AGENTS.md`, generated
   from the files you name. See *Codex's instructions*
+- on a machine that has Codex, `~/.codex/hooks.json`, which runs the tab-color hook in Codex.
+  Codex runs it only once you trust it in `/hooks`, and the report says so. One you already have
+  stays in its place, since Codex reads only that one file and moving it would turn your hooks off
 - the starter files described below
 
 **Make the samples yours before you edit them.** With links, `~/.claude/CLAUDE.md` and
@@ -100,8 +143,8 @@ can install one. See *What loads, and when*. Without `--codex-instructions` it n
 Codex's instructions, `~/.codex/AGENTS.md`.
 
 **It also needs three things it does not install:** `jq` (without it the status line shows `/`
-for every directory and drops the model and branch), `python3` (the settings merge and the codex
-guard hook), and the tmux plugin manager at `~/.tmux/plugins/tpm`, which `tmux.conf` loads.
+for every directory and drops the model and branch), `python3` (the settings merge, the codex
+guard hook and `tmux-resurrect-claude`), and the tmux plugin manager at `~/.tmux/plugins/tpm`, which `tmux.conf` loads.
 `setup.sh` names whichever is missing, and prints the clone command for the plugin manager.
 
 ### Codex's instructions
@@ -145,9 +188,9 @@ bash dotfiles/setup.sh --copy    # real files, for a machine that won't keep the
 With links, an edit in this checkout is live at once, which suits a machine where you edit these
 files. On a machine you will hand back, or where you will delete the clone, links would dangle,
 so use `--copy`. The trade is that a copy doesn't track the repo: the machine keeps the old
-version until you run `setup.sh --copy` again. You can switch modes in either direction. The two
-files in *If something is already there* are the exception: an older copy of either no longer
-matches this repo, so it counts as yours until you delete it.
+version until you run `setup.sh --copy` again. You can switch modes in either direction. The
+three files in *If something is already there* are the exception: an older copy of any of them no
+longer matches this repo, so it counts as yours until you delete it.
 
 ### If something is already there
 
@@ -159,6 +202,9 @@ matches this repo, so it counts as yours until you delete it.
   `--user-instructions <file>`, a link to that file or to the sample, or a byte-identical copy of
   either, counts as this run's own and is replaced. Anything else at `~/.claude/CLAUDE.md` stays,
   and the report names the file that wasn't installed. A named file must exist.
+- **Your own Codex `hooks.json`** stays in place the same way. Codex reads only that one file, so
+  moving it aside would turn your hooks off. To use the tab colors, add the entries from
+  `codex/hooks.json` to yours.
 - **Any other file or link that isn't this repo's** is moved to `<destination>.pre-dotfiles`,
   or `.pre-dotfiles.N` when that name is taken, and the report names it. Nothing is deleted.
 - **`~/.claude/settings.json`** stops the run instead; see *Settings*.
@@ -611,6 +657,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 bash tests/test_line_budget.sh
 bash tests/test_readme_commands.sh
 bash tests/test_statusline.sh
+bash tests/test_boss.sh
+bash tests/test_tmux_tab.sh
 bash tests/test_git_identity.sh            # and: bash tests/test_git_identity.sh installed
 bash tests/test_git_identity_check.sh
 bash tests/test_gh_as.sh
@@ -622,7 +670,8 @@ The identity suites need git 2.36 or newer (for `hasconfig`), OpenSSH's `ssh-key
 `python3`. `tests/test_readme_commands.sh` needs an authenticated `gh`, to ask GitHub whether each
 other repository the README names exists. `tests/check_line_budget.sh` needs Bash 4 or newer, so on macOS run it with a
 newer bash than the stock `/bin/bash` 3.2. There, `tests/test_line_budget.sh` says it skipped,
-except in CI, where it fails instead. The rest need only POSIX tools.
+except in CI, where it fails instead. `tests/test_tmux_tab.sh` needs `tmux` and `jq`; without
+`tmux` it says it skipped, except in CI, where it fails. The rest need only POSIX tools.
 
 They run on fictional accounts: `alice`, the organization `acme`, `bob` and `carol`, under
 `tests/fixtures/`.
@@ -631,9 +680,12 @@ They run on fictional accounts: `alice`, the organization `acme`, `bob` and `car
 |---|---|
 | `tests/test_setup.sh` | a link that dangles, a machine-specific file created or left where it should not be, a run that is not repeatable, a hook that has stopped denying what it exists to deny, settings that grant a blanket permission, `--user-instructions`, the settings merge and drift stop, `--codex-instructions` and the `AGENTS.md` it generates, starter files, moving a checkout, someone's file being lost or replaced, and skills being installed |
 | `tests/test_claude_resume.py` | `claude-resume` against fake sessions and a stub `claude`: the title it picks, the order, the word filter, that the session resumes in its own folder, that a cancel, a bad answer, a missing folder or a missing `claude` starts nothing, a title the output can't encode, and the Windows launch, forced on, which waits for `claude` and returns its status |
+| `tests/test_boss.sh` | `boss` against a stub `claude`: that it starts in your home folder with the name, the role file and `/boss`; `CLAUDE_SKILLS_DIR`, relative or not; and that without the skill it says so in one line, exits 1 and starts nothing |
+| `tests/test_tmux_resurrect_claude.py` | `tmux-resurrect-claude` against a sample save file and stub `tmux` and `ps`: each Claude Code pane, whether a shell's child or the pane's own process, saved as a resume of its open session; every other line and an unplaced pane left byte for byte; a session file naming another pid, one from an earlier process with the same pid or, with no `/proc`, one whose pid now runs another program, an id that could run more, and an unreadable file all ignored; a failure that still exits 0; that `tmux.conf` runs it; and, through tmux-resurrect's own matcher when it is installed, that of Claude Code commands restore runs only `claude --resume <id>`, with or without a safe `--append-system-prompt-file` path; and, on Linux, a role file kept in either flag form and from a relative path, but dropped for a path with a space, shell syntax or a trailing newline, a missing file, a flag with no path, or flag-shaped text after `--` or as `--append-system-prompt`'s value |
 | `tests/test_guard_codex_exec.py` | the codex guard, running the real script in a subprocess. Every assertion is on the decision the hook returns, never its wording: searching a message for "deny" also matches a message explaining why something was allowed |
 | `tests/test_merge_settings.py` | the merge rules, the parsed comparison, and what counts as drift |
 | `tests/test_statusline.sh` | the status line at several terminal widths: the line count, no line overflowing, and the hostname first |
+| `tests/test_tmux_tab.sh` | the tab color each hook event sets, the "?" check on final messages, blue while background work runs, a subagent's limits, Codex's question tool and Interrupt, a session's starting color and, on a resume, the last reply found in its transcript, the wiring in both `claude/settings.json` and `codex/hooks.json`, and a run against a real tmux server |
 | `tests/check_line_budget.sh` | not a test but the tool: a file over 200 lines fails, and a session over 400 lines warns. The 200 comes from Claude Code's documentation, which says to target under 200 lines per `CLAUDE.md` file; failing at it is this repo's choice. The 400 is a judgment call, and as a hard failure it would invite cutting prose, when the real fix is moving file-conditional content into a `paths:` rule |
 | `tests/test_line_budget.sh` | that the tool above measures something real: its figures against the installed user file, a person's own in its place, and a workspace file another repo installed, and that the limit fails |
 | `tests/test_readme_commands.sh` | this file's and `docs/git-identity.md`'s instructions naming something that doesn't exist, a repository that doesn't exist, the wrong clone URL, a suite, flag or starter they leave out, and a pointer into that guide that lands on no heading |

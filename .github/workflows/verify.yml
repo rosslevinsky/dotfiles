@@ -89,8 +89,18 @@ jobs:
       - name: setup.sh against a throwaway HOME
         run: bash tests/test_setup.sh
 
+      - name: boss starts the boss session with its role
+        run: bash tests/test_boss.sh
+
       - name: Status line wraps to the terminal width
         run: bash tests/test_statusline.sh
+
+      - name: Tab colors follow what the session needs
+        run: |
+          if ! command -v tmux >/dev/null; then
+            if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update -qq && sudo apt-get install -y -qq tmux; fi
+          fi
+          bash tests/test_tmux_tab.sh
 
       - name: Git identity routing, on hand-placed files
         run: bash tests/test_git_identity.sh

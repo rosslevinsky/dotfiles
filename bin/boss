@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#
+# Starts the boss session: Claude Code in your home folder, named boss, with the boss skill's role
+# loaded at launch and /boss as its first prompt. The role is a system prompt, so it can only be
+# given when Claude Code starts; the skill, run as /boss, holds the procedures.
+#
+# The skill's folder is ~/.claude/skills/boss, or boss in $CLAUDE_SKILLS_DIR when that is set.
+# Without its role.md this prints one line and exits 1, and starts nothing.
+#
+# After a tmux restart, tmux-resurrect-claude brings the session back with the same role file,
+# so run this only to start the boss for the first time, or again after its tab was closed.
+set -u
+
+skills="${CLAUDE_SKILLS_DIR:-$HOME/.claude/skills}"
+role="$skills/boss/role.md"
+if [ ! -f "$role" ]; then
+    echo "boss: the boss skill isn't installed: $role is missing. Install the boss skill into $skills, or set CLAUDE_SKILLS_DIR to the folder that holds it." >&2
+    exit 1
+fi
+# An absolute path, so the session's command line names the file wherever it runs, and the
+# tmux save can keep it.
+case $role in /*) ;; *) role="$PWD/$role" ;; esac
+
+cd "$HOME" || exit 1
+exec claude -n boss --append-system-prompt-file "$role" "/boss"
