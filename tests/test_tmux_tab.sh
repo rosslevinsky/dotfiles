@@ -74,7 +74,7 @@ holders() {
 }
 # $1 = the argument, $2 = the event's JSON. Records its stdout, stderr and exit code.
 hook() {
-  printf '%s' "$2" | TMUX="$TMUXV" TMUX_PANE="$PANE" CLAUDE_CODE_ENTRYPOINT="${ENTRY-cli}" bash "$SCRIPT" "$1" >"$ROOT/out" 2>&1
+  printf '%s' "$2" | TMUX="$TMUXV" TMUX_PANE="$PANE" TMUX_TAB_SKIP_OWNER=1 CLAUDE_CODE_ENTRYPOINT="${ENTRY-cli}" bash "$SCRIPT" "$1" >"$ROOT/out" 2>&1
   echo "rc=$?" >> "$ROOT/out"
 }
 quiet() { [ "$(cat "$ROOT/out")" = "rc=0" ]; }
@@ -305,7 +305,7 @@ echo "== outside tmux, and without jq =="
 check "outside tmux it does nothing"     "prep '' ''; printf '{}' | env -u TMUX_PANE TMUX=\"\$TMUXV\" bash '$SCRIPT' ask && [ \"\$(opt window-status-style)\" = UNSET ]"
 mkdir "$ROOT/nojq"
 for t in bash cat env tmux; do ln -s "$(command -v "$t")" "$ROOT/nojq/$t"; done
-nojq() { prep "$3" ""; printf '%s' "$2" | PATH="$ROOT/nojq" TMUX="$TMUXV" TMUX_PANE="$PANE" CLAUDE_CODE_ENTRYPOINT=cli "$ROOT/nojq/bash" "$SCRIPT" "$1"; opt window-status-style; }
+nojq() { prep "$3" ""; printf '%s' "$2" | PATH="$ROOT/nojq" TMUX="$TMUXV" TMUX_PANE="$PANE" TMUX_TAB_SKIP_OWNER=1 CLAUDE_CODE_ENTRYPOINT=cli "$ROOT/nojq/bash" "$SCRIPT" "$1"; opt window-status-style; }
 check "no jq: a tool call is still blue" "[ \"\$(nojq work '{}' '$RED')\" = '$BLUE' ]"
 check "no jq: done is yellow"            "[ \"\$(nojq done \"\$(stop Done.)\" '')\" = '$YELLOW' ]"
 
@@ -339,6 +339,69 @@ check "every timeout fits Codex's limits" "jq -e '[.hooks | to_entries[] | .key 
 check "the question matcher matches both question tools" \
                                          "jq -e '[\"request_user_input\",\"request_user_input_async\"] | map(test(\"^request_user_input\")) | all' -n >/dev/null"
 
+echo "== only the session that owns the pane colors its tab =="
+# A stand-in agent, run in the test pane through its shell, runs the hook as a session would.
+# $1 = how: fg runs it as a child, shc through sh -c as Claude Code does, detached in a new
+# session with no terminal, as a tool's or a detached job's child is. $2 = the argument, $3 = the
+# event's file, $4 = a file it writes when done.
+cat > "$ROOT/agent.py" <<'PY'
+import os, subprocess, sys
+how, script, arg, ev, done = sys.argv[1:6]
+if how == "detached":   # a second agent, in a session of its own, runs the hook
+    subprocess.run([sys.executable, __file__, "fg", script, arg, ev, done + ".x"],
+                   start_new_session=True)
+else:
+    cmd = {"fg": ["bash", script, arg],
+           "shc": ["sh", "-c", 'bash "$0" "$1"', script, arg]}[how]
+    with open(ev) as f:
+        subprocess.run(cmd, stdin=f)
+open(done, "w").close()
+PY
+PY3="$(command -v python3 || true)"
+# $1 = what runs in the pane before the agent's own arguments. Waits up to 10 seconds.
+inpane() {
+  local how=$1; shift
+  rm -f "$ROOT/done"
+  printf '{}' > "$ROOT/ev"
+  tmux -L "$S" send-keys -t "$PANE" "TMUX_PANE=$PANE CLAUDE_CODE_ENTRYPOINT=cli $* $how '$SCRIPT' $EVT '$ROOT/ev' '$ROOT/done'${BG:+ &}" Enter
+  local i=0; while [ ! -f "$ROOT/done" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+  [ -f "$ROOT/done" ]
+}
+# $1 = how, $2 = the style expected after a start over blue; the rest go to inpane.
+owned() { local how=$1 want=$2; shift 2; prep "$BLUE" ""; inpane "$how" "$@" && [ "$(opt window-status-style)" = "$want" ]; }
+if [ -z "$PY3" ]; then
+  if [ -n "${CI:-}" ]; then check "python3 is installed" false; else echo "skip: python3 is not installed"; fi
+else
+  sleep 0.5   # the pane's shell reads keys once it has started
+  EVT=start
+  check "an agent on the pane's terminal colors it"  "owned fg '$GREEN' '$PY3' '$ROOT/agent.py'"
+  check "  and through sh -c"                        "owned shc '$GREEN' '$PY3' '$ROOT/agent.py'"
+  check "a detached agent leaves the tab"            "owned detached '$BLUE' '$PY3' '$ROOT/agent.py'"
+  EVT=clear
+  check "  and its end doesn't clear it"             "owned detached '$BLUE' '$PY3' '$ROOT/agent.py'"
+  check "the owner's end clears it"                  "owned fg UNSET '$PY3' '$ROOT/agent.py'"
+  # A process outside the pane, here this test, with the pane's TMUX_PANE.
+  outside() { prep "$GREEN" ""; printf '{}' | TMUX="$TMUXV" TMUX_PANE="$PANE" CLAUDE_CODE_ENTRYPOINT=cli bash "$SCRIPT" clear; [ "$(opt window-status-style)" = "$GREEN" ]; }
+  check "a process outside the pane leaves the tab"  outside
+  # A job started with & from the pane's shell keeps the terminal but not its foreground.
+  check "a background job in the pane leaves the tab" "BG=1 owned fg '$BLUE' '$PY3' '$ROOT/agent.py'"
+  check "  while the foreground owner still clears it" "owned fg UNSET '$PY3' '$ROOT/agent.py'"
+  # An agent that kept the terminal but runs under another session, named claude here.
+  mkdir -p "$ROOT/bin"; ln -sf "$PY3" "$ROOT/bin/claude"
+  cat > "$ROOT/nest.py" <<PY
+import subprocess, sys
+subprocess.run(["$PY3", "$ROOT/agent.py"] + sys.argv[1:])
+PY
+  "$ROOT/bin/claude" -c 'import time; time.sleep(2)' & np=$!; sleep 0.3
+  if ps -o args= -p $np 2>/dev/null | awk '{print $1}' | grep -q '\(^\|/\)claude$'; then
+    EVT=start
+    check "an agent under another session leaves the tab" "owned fg '$BLUE' '$ROOT/bin/claude' '$ROOT/nest.py'"
+  else
+    echo "skip: ps here doesn't name a linked python claude"
+  fi
+  wait $np 2>/dev/null
+fi
+
 echo "== the sample tmux.conf: the current tab keeps its color, with orange ends =="
 # A server of its own with the sample config, HOME pointed at an empty folder so no plugin or
 # local.conf loads. The hook colors the current window, and the checks expand the label as the
@@ -349,7 +412,7 @@ ct -f "$DOTFILES/tmux/tmux.conf" new-session -d -s c -x 120 -y 10 2>/dev/null
 CPANE="$(ct display-message -p -t c '#{pane_id}' 2>/dev/null)"
 CSOCK="$(ct display-message -p -t c '#{socket_path}' 2>/dev/null)"
 check "the sample config loads"          "[ -n '$CPANE' ] && [ \"\$(ct show -gv @tab-name 2>/dev/null)\" != '' ]"
-chook() { printf '%s' "$2" | TMUX="$CSOCK,0,0" TMUX_PANE="$CPANE" CLAUDE_CODE_ENTRYPOINT=cli bash "$SCRIPT" "$1" >/dev/null 2>&1; }
+chook() { printf '%s' "$2" | TMUX="$CSOCK,0,0" TMUX_PANE="$CPANE" TMUX_TAB_SKIP_OWNER=1 CLAUDE_CODE_ENTRYPOINT=cli bash "$SCRIPT" "$1" >/dev/null 2>&1; }
 cur()   { ct display-message -p -t "$CPANE" '#{T:window-status-current-format}'; }
 name()  { ct display-message -p -t "$CPANE" '#{T:@tab-name}'; }
 mid()   { [ "$(cur)" = " #[$1]$(name)#[default] " ]; }

@@ -73,6 +73,57 @@ case ${CLAUDE_CODE_ENTRYPOINT:-} in sdk*) cat >/dev/null; exit 0 ;; esac
 [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1 || { cat >/dev/null; exit 0; }
 input=$(cat)
 
+# Only the session that owns the pane may color its tab. Any process started from a pane inherits
+# its TMUX_PANE, so without this check a session started some other way colors and clears a tab
+# that is not its own: a claude -p or codex exec that a session or a script starts, a detached
+# job whose parent has exited, or Codex's shared app-server, which runs the hooks of every
+# interactive Codex session with the TMUX_PANE of the pane that first started it.
+#
+# The agent is the nearest ancestor of this script that is not a shell, since the hook may run
+# through sh -c. It owns the pane when it has the pane's terminal, it is in that terminal's
+# foreground process group, the pane's own process is one of its ancestors (or the agent
+# itself), and no claude or codex process stands between the two. Claude Code runs its tools
+# with no terminal, and a detached job or the app-server has none, so each fails the first test;
+# a job started with & or nohup from the pane's shell fails the second; a child that kept the
+# terminal under another session fails the last. A wrapper between the pane's shell and the
+# agent, such as a script, npm's node or caffeinate, passes. A node-hosted session is not named
+# claude or codex, so the last test misses a child of one that kept its terminal and its process
+# group; neither Claude Code nor Codex starts a tool that way. Naming node there would refuse
+# npm's Codex, whose own process runs under node.
+#
+# One ps call lists every process. If ps or the pane's terminal can't be read, the check passes,
+# so the tab still colors where it can't run. TMUX_TAB_SKIP_OWNER=1 skips it, for the tests,
+# which run the script with no session.
+owner_ok() {
+  local tty pid
+  [ "${TMUX_TAB_SKIP_OWNER:-}" = 1 ] && return 0
+  tty=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty}' 2>/dev/null) || return 0
+  pid=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_pid}' 2>/dev/null) || return 0
+  [ -n "$tty" ] && [ -n "$pid" ] || return 0
+  ps -A -o pid= -o ppid= -o pgid= -o tpgid= -o tty= -o args= 2>/dev/null \
+    | awk -v self=$$ -v pane="$pid" -v tty="${tty#/dev/}" '
+    # The name is the first word of the command line, the name the process was started by, without
+    # its folder. comm would not do: on macOS it names the file a link points to, and the link
+    # for Claude Code points to a file named for its version. A login shell is named -bash.
+    { c = $6; sub(/.*\//, "", c); sub(/^-/, "", c)
+      par[$1] = $2; pg[$1] = $3; fg[$1] = $4; tt[$1] = $5; nm[$1] = c; n++ }
+    END {
+      if (n == 0 || !(self in par)) exit 0            # ps gave nothing usable
+      shell = "^(sh|bash|dash|zsh|ksh|mksh|ash|fish)$"
+      a = par[self]; hops = 0
+      while (a > 1 && nm[a] ~ shell && hops++ < 64) a = par[a]
+      if (tt[a] != tty || pg[a] != fg[a]) exit 1
+      if (a == pane) exit 0
+      p = par[a]; hops = 0
+      while (p > 1 && p != pane && hops++ < 256) {
+        if (nm[p] ~ /^(claude|codex)$/) exit 1
+        p = par[p]
+      }
+      exit (p == pane && nm[p] !~ /^(claude|codex)$/) ? 0 : 1
+    }'
+}
+owner_ok || exit 0
+
 # A resumed session's last reply is in its transcript, not in the event. Its text is added to the
 # event as last_assistant_message, so it gets the same verdict as a turn's end. Claude Code writes
 # {"type":"assistant","message":{"id":...,"content":[{"type":"text",...}]}} lines, one block a

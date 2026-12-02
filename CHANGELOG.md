@@ -5,6 +5,14 @@ the month. So `v2026.11.0` is that month's first release, and `v2026.11.1` its s
 
 Each section says what someone using this setup would notice. The newest release is first.
 
+## [2026.12.2] - 2026-12-02
+
+- A tab keeps its own session's color while that session runs `claude -p`, `codex exec` or a
+  detached script that starts them. Before, each of those runs colored the tab as its own, and
+  its end cleared the color. The hook now changes a tab only for the session running in its
+  pane. An interactive Codex session whose hooks run in Codex's shared background server now
+  gets no color instead of coloring the tab that first started that server.
+
 ## [2026.12.1] - 2026-12-02
 
 - In the sample `tmux.conf`, the tab you are on keeps its Claude Code or Codex color, so you can

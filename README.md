@@ -60,9 +60,11 @@ bash dotfiles/setup.sh
   space at each end is orange, and the number and name keep the session's color. Yellow and green are a guess, from a "?" in the last two
   paragraphs of the final message. In Codex, Esc on a running turn turns it yellow. Sessions in
   panes of one window share its tab, and the last event wins: one pane's finished turn can turn the
-  tab green while the other pane's prompt still waits. Give each session its own window. A
-  headless `claude -p` run started from a session leaves the tab alone, though it inherits the
-  pane. Outside tmux it does nothing. It needs `jq` for every color but blue
+  tab green while the other pane's prompt still waits. Give each session its own window. Only the
+  session running in the pane changes its tab: a `claude -p` or `codex exec` that a session or a
+  script starts leaves the tab alone, though it inherits the pane, and so does a detached job.
+  An interactive Codex session whose hooks run in Codex's shared background server gets no color,
+  since that server can't tell which pane the session is in. Outside tmux it does nothing. It needs `jq` for every color but blue
 - `claude-resume`, at `~/.local/bin/claude-resume`. `claude --resume` lists only the sessions
   started in the current folder. This lists every saved session from every folder, newest first,
   with when it was last used, its folder, the name you gave it (`/rename` or `--name`) and the
