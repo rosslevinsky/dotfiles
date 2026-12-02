@@ -5,6 +5,12 @@ the month. So `v2026.11.0` is that month's first release, and `v2026.11.1` its s
 
 Each section says what someone using this setup would notice. The newest release is first.
 
+## [2026.12.1] - 2026-12-02
+
+- In the sample `tmux.conf`, the tab you are on keeps its Claude Code or Codex color, so you can
+  see whether that session is waiting, asking or working. Only the space at each end is orange,
+  to mark it as the current tab. A tab with no session color is all orange, as before.
+
 ## [2026.12.0] - 2026-12-01
 
 - `boss` starts the boss session: Claude Code in your home folder, named boss, with the boss

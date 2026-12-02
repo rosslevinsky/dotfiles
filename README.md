@@ -56,7 +56,8 @@ bash dotfiles/setup.sh
   turn ended with a question, green when it ended without one, and blue while it works, including
   after a turn ends with background shells or subagents still running. A new session starts green;
   a resumed one starts the color its last reply would give. The tab you are on keeps
-  tmux's own style, which the tmux config sets to black on orange. Yellow and green are a guess, from a "?" in the last two
+  tmux's own style, which the tmux config sets to black on orange; on a session's tab only the
+  space at each end is orange, and the number and name keep the session's color. Yellow and green are a guess, from a "?" in the last two
   paragraphs of the final message. In Codex, Esc on a running turn turns it yellow. Sessions in
   panes of one window share its tab, and the last event wins: one pane's finished turn can turn the
   tab green while the other pane's prompt still waits. Give each session its own window. A
@@ -77,7 +78,8 @@ bash dotfiles/setup.sh
   holds, to replace with your own. One you already have stays in its place
 - `~/.tmux.conf`, a sample too. One you already have stays in its place. Its tabs have one space
   between them while they all fit, and none once they don't, so more of them show. The tab you
-  are on is black on orange. Windows are renumbered when one closes, so they always run 1 to N:
+  are on is black on orange; a Claude Code or Codex tab keeps its color, with orange only in
+  the space at each end. Windows are renumbered when one closes, so they always run 1 to N:
   a script that names a window by its number can reach another window, so name it by its ID
   (`@N`) instead
 - `tmux-resurrect-claude`, at `~/.local/bin/tmux-resurrect-claude`, which brings Claude Code back
@@ -685,7 +687,7 @@ They run on fictional accounts: `alice`, the organization `acme`, `bob` and `car
 | `tests/test_guard_codex_exec.py` | the codex guard, running the real script in a subprocess. Every assertion is on the decision the hook returns, never its wording: searching a message for "deny" also matches a message explaining why something was allowed |
 | `tests/test_merge_settings.py` | the merge rules, the parsed comparison, and what counts as drift |
 | `tests/test_statusline.sh` | the status line at several terminal widths: the line count, no line overflowing, and the hostname first |
-| `tests/test_tmux_tab.sh` | the tab color each hook event sets, the "?" check on final messages, blue while background work runs, a subagent's limits, Codex's question tool and Interrupt, a session's starting color and, on a resume, the last reply found in its transcript, the wiring in both `claude/settings.json` and `codex/hooks.json`, and a run against a real tmux server |
+| `tests/test_tmux_tab.sh` | the tab color each hook event sets, the "?" check on final messages, blue while background work runs, a subagent's limits, Codex's question tool and Interrupt, a session's starting color and, on a resume, the last reply found in its transcript, the wiring in both `claude/settings.json` and `codex/hooks.json`, a run against a real tmux server, and the sample `tmux.conf` keeping a tab's color on the current tab, with orange ends |
 | `tests/check_line_budget.sh` | not a test but the tool: a file over 200 lines fails, and a session over 400 lines warns. The 200 comes from Claude Code's documentation, which says to target under 200 lines per `CLAUDE.md` file; failing at it is this repo's choice. The 400 is a judgment call, and as a hard failure it would invite cutting prose, when the real fix is moving file-conditional content into a `paths:` rule |
 | `tests/test_line_budget.sh` | that the tool above measures something real: its figures against the installed user file, a person's own in its place, and a workspace file another repo installed, and that the limit fails |
 | `tests/test_readme_commands.sh` | this file's and `docs/git-identity.md`'s instructions naming something that doesn't exist, a repository that doesn't exist, the wrong clone URL, a suite, flag or starter they leave out, and a pointer into that guide that lands on no heading |

@@ -26,7 +26,8 @@ GREEN='bg=colour28,fg=white'; BLUE='bg=colour25,fg=white'
 
 ROOT="$(mktemp -d)"
 S="tt-$$"
-trap 'tmux -L "$S" kill-server 2>/dev/null; rm -rf "$ROOT"' EXIT
+C="tc-$$"
+trap 'tmux -L "$S" kill-server 2>/dev/null; tmux -L "$C" kill-server 2>/dev/null; rm -rf "$ROOT"' EXIT
 tmux -L "$S" -f /dev/null new-session -d -s t -x 80 -y 20 || { echo "FAIL tmux server did not start"; exit 1; }
 PANE="$(tmux -L "$S" display-message -p -t t '#{pane_id}')"
 SOCK="$(tmux -L "$S" display-message -p -t t '#{socket_path}')"
@@ -337,6 +338,28 @@ check "only events Codex has"            "jq -e '.hooks | keys - [\"PreToolUse\"
 check "every timeout fits Codex's limits" "jq -e '[.hooks | to_entries[] | .key as \$k | .value[].hooks[].timeout | . > 0 and . <= (if (\$k == \"SessionEnd\" or \$k == \"Interrupt\") then 3 else 5 end)] | all' '$CODEX_HOOKS' >/dev/null"
 check "the question matcher matches both question tools" \
                                          "jq -e '[\"request_user_input\",\"request_user_input_async\"] | map(test(\"^request_user_input\")) | all' -n >/dev/null"
+
+echo "== the sample tmux.conf: the current tab keeps its color, with orange ends =="
+# A server of its own with the sample config, HOME pointed at an empty folder so no plugin or
+# local.conf loads. The hook colors the current window, and the checks expand the label as the
+# status line does: #[...] marks a change of style.
+mkdir -p "$ROOT/home"
+ct() { HOME="$ROOT/home" TMUX= tmux -L "$C" "$@"; }
+ct -f "$DOTFILES/tmux/tmux.conf" new-session -d -s c -x 120 -y 10 2>/dev/null
+CPANE="$(ct display-message -p -t c '#{pane_id}' 2>/dev/null)"
+CSOCK="$(ct display-message -p -t c '#{socket_path}' 2>/dev/null)"
+check "the sample config loads"          "[ -n '$CPANE' ] && [ \"\$(ct show -gv @tab-name 2>/dev/null)\" != '' ]"
+chook() { printf '%s' "$2" | TMUX="$CSOCK,0,0" TMUX_PANE="$CPANE" CLAUDE_CODE_ENTRYPOINT=cli bash "$SCRIPT" "$1" >/dev/null 2>&1; }
+cur()   { ct display-message -p -t "$CPANE" '#{T:window-status-current-format}'; }
+name()  { ct display-message -p -t "$CPANE" '#{T:@tab-name}'; }
+mid()   { [ "$(cur)" = " #[$1]$(name)#[default] " ]; }
+check "with no color the tab is plain" "[ \"\$(cur)\" = \" \$(name) \" ]"
+check "green after a turn"               "chook done '{\"last_assistant_message\":\"Done.\"}' && mid '$GREEN'"
+check "yellow after a question"          "chook done '{\"last_assistant_message\":\"Ship it?\"}' && mid '$YELLOW'"
+check "red on a prompt"                  "chook ask '{}' && mid '$RED'"
+check "blue while it works"              "chook work '{\"hook_event_name\":\"UserPromptSubmit\"}' && mid '$BLUE'"
+check "plain after the session ends" "chook clear '{}' && [ \"\$(cur)\" = \" \$(name) \" ]"
+check "an other tab shows the plain label" "[ \"\$(ct display-message -p -t \"$CPANE\" '#{T:window-status-format}')\" = \" \$(name) \" ]"
 
 echo
 echo "$PASS passed, $FAIL failed"
