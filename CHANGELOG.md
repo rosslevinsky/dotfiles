@@ -5,6 +5,12 @@ the month. So `v2026.11.0` is that month's first release, and `v2026.11.1` its s
 
 Each section says what someone using this setup would notice. The newest release is first.
 
+## [2026.12.3] - 2026-12-07
+
+- A Claude Code tab turns green when a turn ends with nothing left running, even after the
+  session published an artifact. Before, the watch Claude Code keeps for comments on each
+  published artifact counted as background work, and since it never ends, the tab stayed blue.
+
 ## [2026.12.2] - 2026-12-02
 
 - A tab keeps its own session's color while that session runs `claude -p`, `codex exec` or a

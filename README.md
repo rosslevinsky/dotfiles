@@ -54,7 +54,8 @@ bash dotfiles/setup.sh
 - the tab-color hook, `~/.claude/hooks/tmux-tab.sh`. In tmux, it colors a Claude Code or Codex
   session's tab by what the session needs: red while a permission prompt or a question waits for you, yellow when the
   turn ended with a question, green when it ended without one, and blue while it works, including
-  after a turn ends with background shells or subagents still running. A new session starts green;
+  after a turn ends with background shells or subagents still running. The watch Claude Code
+  keeps for comments on a published artifact doesn't count, since it never ends. A new session starts green;
   a resumed one starts the color its last reply would give. The tab you are on keeps
   tmux's own style, which the tmux config sets to black on orange; on a session's tab only the
   space at each end is orange, and the number and name keep the session's color. Yellow and green are a guess, from a "?" in the last two

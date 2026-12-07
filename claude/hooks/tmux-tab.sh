@@ -12,6 +12,7 @@
 #   notify    red, or nothing       a notice: red for a prompt or an MCP form, unless already red
 #   done      yellow bg=yellow      the turn ended with a "?" in its last two paragraphs
 #             blue                  the turn ended with no "?" and background work still running
+#                                   (an artifact's live-update watch doesn't count, below)
 #             green  bg=colour28    the turn ended with no "?" and nothing left running
 #   fail      yellow                the turn ended on an API error, or Esc interrupted it (Codex)
 #   work      blue   bg=colour25    a prompt was sent, a tool finished, or a subagent ended (below)
@@ -29,6 +30,14 @@
 # and workflows. While any runs, the session is still working, so a turn that ends without a
 # question shows blue, not green. When that work finishes, Claude Code starts a new turn to report
 # it, and that turn's end sets the color again. Codex sends no such list.
+#
+# The list also holds a watch for comments on each artifact the session published, which Claude
+# Code opens on publish and again on resume. It never ends and reports nothing, so it is not work
+# the session will come back from, and it would keep the tab blue for good. It is a monitor, like
+# a CI watch or a log tail that does count, and only its description tells it apart: it starts
+# "live updates for artifact". That text is undocumented and may change; the match is the
+# endless_watch definition in the jq below, its one place. If Claude Code adds a field saying a
+# task never ends, match on that instead.
 #
 # A subagent's tool calls fire the same hooks as the session's, with its ID. A red tab turns blue
 # only on a tool call from whoever raised the prompt, since only that call shows it was answered.
@@ -180,6 +189,8 @@ fi
   read -r busy; } <<EOF
 $(printf '%s' "$input" | jq -r '
   def word: strings | gsub("[^A-Za-z0-9_-]"; "");
+  # The live-update watch of an artifact, which never ends: see the note at the top.
+  def endless_watch: (.description? | strings | startswith("live updates for artifact")) // false;
   # Drops fenced code blocks, line by line in order, as CommonMark reads them: a fence opens on a
   # run of 3 or more backticks or tildes (a backtick run may not have a backtick after it), and
   # closes on a run of the same character, at least as long, with nothing after it. An unclosed
@@ -208,7 +219,8 @@ $(printf '%s' "$input" | jq -r '
   (.last_assistant_message | strings | verdict) // "",
   # Claude Code relays the result of a background subagent to the session as a prompt.
   (if ((.prompt | strings | test("^\\s*<(agent-message|task-notification)[ >]")) // false) then "1" else "" end),
-  (if ((.background_tasks | arrays | length) // 0) > 0 then "1" else "" end)' 2>/dev/null)
+  (if ((.background_tasks | arrays | map(select(endless_watch | not)) | length) // 0) > 0
+   then "1" else "" end)' 2>/dev/null)
 EOF
 
 P=$TMUX_PANE

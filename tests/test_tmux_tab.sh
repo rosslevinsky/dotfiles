@@ -218,6 +218,19 @@ check "  over a green tab"               "is done \"\$(bgstop Started.)\" '$BLUE
 check "  and with an empty message"      "is done \"\$(bgstop '')\" '$BLUE'"
 check "  but a question is still yellow" "is done \"\$(bgstop 'Should I merge it?')\" '$YELLOW'"
 check "an empty list is green"           "is done '{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Done.\",\"background_tasks\":[]}' '$GREEN'"
+# An artifact's live-update watch, as Claude Code lists it, and a monitor that does finish.
+AW='{"id":"m1","type":"monitor","status":"running","description":"live updates for artifact https://x.example/artifact/x (auto-armed on publish)"}'
+MON='{"id":"m2","type":"monitor","status":"running","description":"watch CI run 42"}'
+SH='{"id":"b1","type":"shell","status":"running","description":"sleep","command":"sleep 45"}'
+# $1 = the message, $2 = background_tasks as JSON, $3 = style expected after, $4 = style before.
+tasks_is() { is done "$(jq -nc --arg m "$1" --argjson t "$2" \
+  '{hook_event_name:"Stop", last_assistant_message:$m, background_tasks:$t}')" "$3" "$4"; }
+check "only artifact watches are green"  'tasks_is Done. "[$AW,$AW]" "$GREEN" "$BLUE" && [ "$(opt @cc_c)" = g ]'
+check "  or yellow for a question"       'tasks_is "Ship it?" "[$AW]" "$YELLOW" "$BLUE"'
+check "  but with a shell, blue"         'tasks_is Done. "[$AW,$SH]" "$BLUE" "$GREEN"'
+check "any other monitor is blue"        'tasks_is Done. "[$MON]" "$BLUE" "$GREEN"'
+check "a list that isn't one is green"   'tasks_is Done. "\"x\"" "$GREEN" "$BLUE"'
+check "  entries that aren't objects count" 'tasks_is Done. "[\"x\",1]" "$BLUE" "$GREEN"'
 check "under a subagent's red, blue is recorded" \
                                          "is done \"\$(bgstop Started.)\" '$RED' '$RED' a1 && [ \"\$(opt @cc_done)\" = b ] && hook work \"\$(tool a1)\" && quiet && [ \"\$(opt window-status-style)\" = '$BLUE' ] && [ \"\$(opt @cc_c)\" = b ]"
 check "the report turn's end is green"   "is done \"\$(bgstop Started.)\" '$BLUE' && hook work '{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"<task-notification>\\n<task-id>b1</task-id>\"}' && hook done '{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Done.\",\"background_tasks\":[]}' && quiet && [ \"\$(opt window-status-style)\" = '$GREEN' ]"
