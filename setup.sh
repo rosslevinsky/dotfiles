@@ -719,6 +719,7 @@ each_ordinary() {         # $1 = the function to call with a source and a destin
     "$1" "$DOTFILES/claude/hooks/tmux-tab.sh" ~/.claude/hooks/tmux-tab.sh
     "$1" "$DOTFILES/bin/claude-resume" ~/.local/bin/claude-resume
     "$1" "$DOTFILES/bin/tmux-resurrect-claude" ~/.local/bin/tmux-resurrect-claude
+    "$1" "$DOTFILES/bin/tmux-autosave" ~/.local/bin/tmux-autosave
     "$1" "$DOTFILES/bin/boss" ~/.local/bin/boss
     "$1" "$CLAUDE_MD_SOURCE" ~/.claude/CLAUDE.md
     "$1" "$DOTFILES/tmux/tmux.conf" ~/.tmux.conf
@@ -853,6 +854,9 @@ place_file "$DOTFILES/bin/claude-resume" ~/.local/bin/claude-resume
 
 # --- tmux-resurrect-claude: tmux.conf's save hook, which brings Claude Code back in its session ---
 place_file "$DOTFILES/bin/tmux-resurrect-claude" ~/.local/bin/tmux-resurrect-claude
+
+# --- tmux-autosave: saves the tmux sessions on a timer and on new windows; tmux.conf runs it ---
+place_file "$DOTFILES/bin/tmux-autosave" ~/.local/bin/tmux-autosave
 
 # --- boss: starts the boss session with its role ---
 place_file "$DOTFILES/bin/boss" ~/.local/bin/boss
@@ -1011,6 +1015,7 @@ echo "  ~/.claude/hooks/guard-codex-exec.py $sep $DOTFILES/claude/hooks/guard-co
 echo "  ~/.claude/hooks/tmux-tab.sh $sep $DOTFILES/claude/hooks/tmux-tab.sh"
 echo "  ~/.local/bin/claude-resume $sep $DOTFILES/bin/claude-resume"
 echo "  ~/.local/bin/tmux-resurrect-claude $sep $DOTFILES/bin/tmux-resurrect-claude"
+echo "  ~/.local/bin/tmux-autosave $sep $DOTFILES/bin/tmux-autosave"
 echo "  ~/.local/bin/boss $sep $DOTFILES/bin/boss"
 report_unless_kept() {    # $1 = the name in the report, $2 = source
     case "$kept_files" in

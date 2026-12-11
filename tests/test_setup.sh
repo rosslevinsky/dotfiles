@@ -50,6 +50,7 @@ live_snapshot() {
   for f in "$HOME/.claude/CLAUDE.md" "$HOME/.claude/settings.json" \
            "$HOME/.claude/hooks/guard-codex-exec.py" "$HOME/.claude/hooks/tmux-tab.sh" \
            "$HOME/.local/bin/claude-resume" "$HOME/.local/bin/tmux-resurrect-claude" \
+           "$HOME/.local/bin/tmux-autosave" \
            "$HOME/.local/bin/boss"; do
     printf '%s %s\n' "$f" "$(readlink "$f" 2>/dev/null || echo none)"
   done
@@ -112,6 +113,7 @@ check "guard hook resolves"            "resolves '$H/.claude/hooks/guard-codex-e
 check "tab-color hook resolves"        "resolves '$H/.claude/hooks/tmux-tab.sh'"
 check "claude-resume resolves"         "resolves '$H/.local/bin/claude-resume' && [ -x '$H/.local/bin/claude-resume' ]"
 check "tmux-resurrect-claude resolves" "resolves '$H/.local/bin/tmux-resurrect-claude' && [ -x '$H/.local/bin/tmux-resurrect-claude' ]"
+check "tmux-autosave resolves"         "resolves '$H/.local/bin/tmux-autosave' && [ -x '$H/.local/bin/tmux-autosave' ]"
 check "boss resolves"                  "resolves '$H/.local/bin/boss' && [ -x '$H/.local/bin/boss' ]"
 OUT="$(env -i PATH="/usr/bin:/bin" HOME="$H" CLAUDE_SKILLS_DIR="$H/.claude/skills" bash "$DOTFILES/setup.sh" 2>&1)"
 check "a PATH without ~/.local/bin is reported" "printf '%s' \"\$OUT\" | grep -qF 'Missing: ~/.local/bin on PATH'"
@@ -211,7 +213,7 @@ HC="$(new_home)"; mkdir -p "$HC/repos"
 run_setup "$HC" --copy
 check "copy mode leaves no symlinks"   "[ \"\$(find '$HC' -type l | wc -l)\" -eq 0 ]"
 check "copy mode still creates files"  "[ -f '$HC/.claude/CLAUDE.md' ] && [ -f '$HC/.tmux.conf' ]"
-check "copy keeps the exec bit"        "[ -x '$HC/.claude/statusline-command.sh' ] && [ -x '$HC/.local/bin/claude-resume' ] && [ -x '$HC/.local/bin/tmux-resurrect-claude' ] && [ -x '$HC/.local/bin/boss' ]"
+check "copy keeps the exec bit"        "[ -x '$HC/.claude/statusline-command.sh' ] && [ -x '$HC/.local/bin/claude-resume' ] && [ -x '$HC/.local/bin/tmux-resurrect-claude' ] && [ -x '$HC/.local/bin/tmux-autosave' ] && [ -x '$HC/.local/bin/boss' ]"
 check "copy content matches source"    "cmp -s '$DOTFILES/claude/CLAUDE.md' '$HC/.claude/CLAUDE.md'"
 
 echo "== the two modes convert in both directions =="
@@ -860,7 +862,8 @@ check "the signer list holds the key"         "grep -qF \"\$PUB\" '$FD/git/allow
 check "the starters themselves stay real files" "real_file '$F/.config/git/accounts' && real_file '$F/.config/git/repo-roots'"
 
 echo "== tmux: an optional local file, read last =="
-check "tmux.conf's last command sources it, ignoring a missing file" "[ \"\$(grep -v '^[[:space:]]*\$' '$DOTFILES/tmux/tmux.conf' | grep -v '^#' | tail -1)\" = 'source-file -q ~/.config/tmux/local.conf' ]"
+# Only the tmux-autosave start line follows it, and that sets no option, so local.conf's win.
+check "tmux.conf's last setting sources it, ignoring a missing file" "[ \"\$(grep -v '^[[:space:]]*\$' '$DOTFILES/tmux/tmux.conf' | grep -v '^#' | tail -2 | head -1)\" = 'source-file -q ~/.config/tmux/local.conf' ] && grep -v '^[[:space:]]*\$' '$DOTFILES/tmux/tmux.conf' | grep -v '^#' | tail -1 | grep -q '^run -b .*tmux-autosave start'"
 if command -v tmux >/dev/null 2>&1; then
   TM="$(new_home)"; mkdir -p "$TM/.config/tmux"; printf 'set -g @from-local yes\nset -g status-position top\n' > "$TM/.config/tmux/local.conf"
   OUT="$(env -i PATH="$PATH" HOME="$TM" tmux -f "$DOTFILES/tmux/tmux.conf" -L "local-$$" start-server \; show-options -gv @from-local \; kill-server 2>&1)"

@@ -97,6 +97,19 @@ bash dotfiles/setup.sh
   role past its next `/clear`. On macOS, where `ps` joins the arguments with spaces, the flag isn't
   kept. Restore types the command into a shell, so of Claude Code commands it restores only those
   two forms, and only a path of letters, digits and `. _ / ~ -` in a file that exists
+- `tmux-autosave`, at `~/.local/bin/tmux-autosave`, which restores and saves your tmux sessions
+  with tmux-resurrect, in place of tmux-continuum. The sample `tmux.conf` starts it as the tmux
+  server loads the file. When the server has just started, it restores the last save. Then it
+  saves every 15 minutes, whether or not a client is attached, and when you make a window, pane
+  or session or rename a window or session, so a new tab survives a restart. Closing a window
+  saves at the next 15 minutes. prefix + Ctrl-s saves through it too, and says on the status
+  line whether it saved. Saves wait until the startup restore is done, and while a restore you
+  run with prefix + Ctrl-r is running. If the startup restore fails, saves stay off, so the
+  bare session never replaces your saved ones, until prefix + Ctrl-r restores. Only the default
+  tmux server saves: a
+  server you start with `tmux -L` leaves the saved sessions alone. When the last save is over
+  half an hour old, the file it wrote is gone, or saves are off, the right end of the status
+  line says so in red. A reload doesn't start a second timer or restore again
 - `boss`, at `~/.local/bin/boss`, which starts the boss session, a Claude Code session that
   coordinates the others through the boss skill. It runs Claude Code in your home folder, named
   `boss`, with the skill's role loaded and `/boss` as its first prompt:
@@ -664,6 +677,7 @@ bash tests/test_readme_commands.sh
 bash tests/test_statusline.sh
 bash tests/test_boss.sh
 bash tests/test_tmux_tab.sh
+bash tests/test_tmux_autosave.sh
 bash tests/test_git_identity.sh            # and: bash tests/test_git_identity.sh installed
 bash tests/test_git_identity_check.sh
 bash tests/test_gh_as.sh
@@ -675,8 +689,9 @@ The identity suites need git 2.36 or newer (for `hasconfig`), OpenSSH's `ssh-key
 `python3`. `tests/test_readme_commands.sh` needs an authenticated `gh`, to ask GitHub whether each
 other repository the README names exists. `tests/check_line_budget.sh` needs Bash 4 or newer, so on macOS run it with a
 newer bash than the stock `/bin/bash` 3.2. There, `tests/test_line_budget.sh` says it skipped,
-except in CI, where it fails instead. `tests/test_tmux_tab.sh` needs `tmux` and `jq`; without
-`tmux` it says it skipped, except in CI, where it fails. The rest need only POSIX tools.
+except in CI, where it fails instead. `tests/test_tmux_tab.sh` needs `tmux` and `jq`, and
+`tests/test_tmux_autosave.sh` needs `tmux`; without `tmux` each says it skipped, except in CI,
+where it fails. The rest need only POSIX tools.
 
 They run on fictional accounts: `alice`, the organization `acme`, `bob` and `carol`, under
 `tests/fixtures/`.
@@ -691,6 +706,7 @@ They run on fictional accounts: `alice`, the organization `acme`, `bob` and `car
 | `tests/test_merge_settings.py` | the merge rules, the parsed comparison, and what counts as drift |
 | `tests/test_statusline.sh` | the status line at several terminal widths: the line count, no line overflowing, and the hostname first |
 | `tests/test_tmux_tab.sh` | the tab color each hook event sets, the "?" check on final messages, blue while background work runs, a subagent's limits, Codex's question tool and Interrupt, a session's starting color and, on a resume, the last reply found in its transcript, the wiring in both `claude/settings.json` and `codex/hooks.json`, a run against a real tmux server, and the sample `tmux.conf` keeping a tab's color on the current tab, with orange ends |
+| `tests/test_tmux_autosave.sh` | `tmux-autosave` against tmux servers of its own, with stubs in place of tmux-resurrect's save and restore, the save naming its files by the second as tmux-resurrect does: no save before the startup restore is done, each save sent to its own server, quick saves each in a second of their own so `last` still names a file (also with tmux-resurrect's own save, where it is installed), one save at a time with a request made during a save saved after it, a lock left by a dead save taken over by one process and a dead takeover's lock cleared, saves held back during a restore and made after it, a restore waiting for a running save, the status-line warning when the last save is over two intervals old or its file is gone, nothing on a server whose socket isn't the default, a restore once when the server starts, even with three starts at once, and not when it is turned off or there is nothing saved, saves off after a failed startup restore until a restore by hand, one timer per server that ends with it, and the sample `tmux.conf` restoring then saving as the server starts, starting the timer once across a reload, saving on a new window, holding saves during a restore run by hand, prefix + Ctrl-s saving through the script where tmux can press keys for a test, having no continuum and loading without the script |
 | `tests/check_line_budget.sh` | not a test but the tool: a file over 200 lines fails, and a session over 400 lines warns. The 200 comes from Claude Code's documentation, which says to target under 200 lines per `CLAUDE.md` file; failing at it is this repo's choice. The 400 is a judgment call, and as a hard failure it would invite cutting prose, when the real fix is moving file-conditional content into a `paths:` rule |
 | `tests/test_line_budget.sh` | that the tool above measures something real: its figures against the installed user file, a person's own in its place, and a workspace file another repo installed, and that the limit fails |
 | `tests/test_readme_commands.sh` | this file's and `docs/git-identity.md`'s instructions naming something that doesn't exist, a repository that doesn't exist, the wrong clone URL, a suite, flag or starter they leave out, and a pointer into that guide that lands on no heading |

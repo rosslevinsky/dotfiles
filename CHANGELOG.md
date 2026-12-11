@@ -5,6 +5,21 @@ the month. So `v2026.11.0` is that month's first release, and `v2026.11.1` its s
 
 Each section says what someone using this setup would notice. The newest release is first.
 
+## [2026.12.4] - 2026-12-11
+
+- With the sample `tmux.conf`, a new script, `tmux-autosave`, restores and saves your tmux
+  sessions, and tmux-continuum is gone. It saves every 15 minutes, even with no client attached,
+  and when you make a window, pane or session or rename one, so a tab you just opened comes back
+  after a restart. Before, continuum saved only while its job stayed in the status line, and a
+  config reload could drop it: saves then stopped without notice, and a reboot brought back an
+  old set of windows. Continuum also skipped its restore when it counted another tmux process
+  running. Now the restore runs whenever the default tmux server starts, saves wait until it is
+  done, and a `tmux -L` server of your own never saves over your sessions. If that restore
+  fails, saves stay off until prefix + Ctrl-r restores, so the bare session never replaces your
+  saved ones. prefix + Ctrl-s saves through the script and says whether it saved. When the last save is
+  over half an hour old, its file is gone or saves are off, the status line says so in red. Run `setup.sh` to
+  install the script; `~/.tmux/plugins/tmux-continuum` is no longer used and can be deleted.
+
 ## [2026.12.3] - 2026-12-07
 
 - A Claude Code tab turns green when a turn ends with nothing left running, even after the

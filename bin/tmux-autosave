@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+#
+# Saves and restores the tmux sessions with tmux-resurrect. When the server starts it restores the
+# last save, then saves every 15 minutes and whenever a window or session is made or renamed.
+# tmux.conf starts it; nothing else needs to.
+#
+#   tmux-autosave start  SOCKET   run by tmux.conf as the server loads it. On a server that has
+#                                 just started it restores the last save, then it runs the timed
+#                                 saves for as long as the server runs. A reload runs it again,
+#                                 and it exits at once if a loop is already running.
+#   tmux-autosave now    SOCKET [say]
+#                                 save now, as tmux.conf's hooks do on a new or renamed window.
+#                                 With "say", as tmux.conf's prefix + Ctrl-s does, it shows on the
+#                                 status line whether it saved.
+#   tmux-autosave status SOCKET   print a warning for the status line when the last save is old
+#                                 or missing, and nothing otherwise.
+#   tmux-autosave restore-begin SOCKET
+#   tmux-autosave restore-end   SOCKET
+#                                 run by tmux-resurrect's pre- and post-restore-all hooks. Saves
+#                                 wait while a restore runs, and the end saves what they waited for.
+#                                 A restore waits for a save already running to finish.
+#
+# SOCKET is the server's socket path, #{socket_path} in tmux.conf. Only the default server, the
+# one whose socket is named "default", saves or restores: every server shares one save
+# directory, and a second server, `tmux -L scratch` say, would otherwise save its windows over
+# the main one's. On any other server each command does nothing.
+#
+# Why not tmux-continuum: continuum saves from a job in status-right, so its saves stop whenever
+# status-right loses that job, as a reload can make it do, and while no client is attached. Its
+# restore is skipped whenever it counts another tmux process running, and the first save after a
+# skipped restore records the bare session over the saved ones.
+#
+# Saves wait until the startup restore has finished: tmux runs the new-session hook for the
+# session that started the server, and a save then would record that bare session over the
+# saved ones. If that restore fails, so that its post-restore-all hook never runs, saves stay
+# off, and the status line says so, until a restore run by hand with prefix + Ctrl-r succeeds. Two saves never start in the same second: tmux-resurrect names a save by its
+# second, and when the second save comes out the same as the first, it deletes the file that
+# "last" points to.
+#
+# Server options it reads, all optional:
+#   @autosave-interval  seconds between timed saves, 900 by default
+#   @autosave-restore   "off" to skip the restore when the server starts; on by default
+# And the ones it sets:
+#   @autosave-loop      the running loop's process id
+#   @autosave-ready     set once the startup restore is done; saves wait until then
+#   @autosave-starting  the process id of the loop while it runs the startup restore
+#   @autosave-restored  set by the end of a restore that ran to the end
+#   @autosave-failed    set when the startup restore failed; saves are off
+#   @autosave-restoring the process id of the restore running, tmux-resurrect's restore.sh
+#   @autosave-last      when the last save finished, in seconds since 1970
+
+set -u
+
+usage() { echo "usage: tmux-autosave start|now|status|restore-begin|restore-end SOCKET" >&2; exit 2; }
+cmd="${1:-}"; sock="${2:-}"; say="${3:-}"
+[ -n "$cmd" ] && [ -n "$sock" ] || usage
+case "$cmd" in start|now|status|restore-begin|restore-end) ;; *) usage ;; esac
+[ -S "$sock" ] || exit 0
+
+# Only the socket part of $TMUX picks the server.
+export TMUX="$sock,0,0"
+unset TMUX_PANE
+
+tell() { [ "$say" = say ] && tmux display-message "$1" 2>/dev/null; return 0; }
+if [ "${sock##*/}" != default ]; then
+    [ "$cmd" = now ] && tell "Not saved: only the default tmux server saves its sessions"
+    exit 0
+fi
+
+opt() { tmux show-options -gqv "$1" 2>/dev/null; }
+num() { case "$1" in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac; }
+
+server_pid="$(tmux display-message -p '#{pid}' 2>/dev/null)" || exit 0
+[ -n "$server_pid" ] || exit 0
+interval="$(num "$(opt @autosave-interval)" 900)"
+lock="${TMPDIR:-/tmp}/tmux-autosave-$(id -u)-$server_pid"
+pending="$lock.again"
+
+# tmux-resurrect's save directory, found the way tmux-resurrect finds it.
+resurrect_dir() {
+    local d; d="$(opt @resurrect-dir)"
+    if [ -n "$d" ]; then
+        echo "$d" | sed "s,\$HOME,$HOME,g; s,\$HOSTNAME,$(hostname),g; s,\~,$HOME,g"
+    elif [ -d "$HOME/.tmux/resurrect" ]; then
+        echo "$HOME/.tmux/resurrect"
+    else
+        echo "${XDG_DATA_HOME:-$HOME/.local/share}/tmux/resurrect"
+    fi
+}
+
+# A restore is running: the process that marked it is still alive. A mark left by a restore
+# that died before its end hook is ignored.
+restoring() {
+    local p; p="$(num "$(opt @autosave-restoring)" 0)"
+    [ "$p" -gt 0 ] && kill -0 "$p" 2>/dev/null
+}
+
+# Wait until the second $1 has passed.
+next_second() { while [ "$(date +%s)" -le "$1" ]; do sleep 0.2; done; }
+
+# Is the file $1 more than $2 minutes old?
+older() { [ -n "$(find "$1" -maxdepth 0 -mmin +"$2" 2>/dev/null)" ]; }
+
+# The save lock is a directory holding its owner's process id. It is stale once that process has
+# died, or, with no id written yet, once it is a minute old, since the id follows within moments.
+stale() {
+    local p; p="$(cat "$lock/pid" 2>/dev/null)"
+    case "$p" in
+        ''|*[!0-9]*) older "$lock" 1 ;;
+        *) ! kill -0 "$p" 2>/dev/null ;;
+    esac
+}
+
+# Take the save lock, from a save that died if need be; a second lock makes sure only one process
+# takes it over. That second lock is held for a moment only, so one a minute old was left by a
+# process that died, and is removed.
+lock_take() {
+    if mkdir "$lock" 2>/dev/null; then echo "$$" > "$lock/pid"; return 0; fi
+    stale || return 1
+    if ! mkdir "$lock.take" 2>/dev/null; then
+        older "$lock.take" 1 && rmdir "$lock.take" 2>/dev/null
+        return 1
+    fi
+    # Checked again under the second lock: another process may have taken it over just now.
+    stale && rm -rf "$lock"
+    local ok=1; mkdir "$lock" 2>/dev/null && { echo "$$" > "$lock/pid"; ok=0; }
+    rmdir "$lock.take" 2>/dev/null
+    # The save that died may have finished in this very second; start in the next.
+    [ "$ok" = 0 ] && next_second "$(date +%s)"
+    return "$ok"
+}
+
+# One save at a time. A request leaves a mark; whoever holds the lock saves until no mark is
+# left, so the last change is never left unsaved. While the startup restore or any other restore
+# runs, the mark waits, and the restore's end saves it.
+# Sets $why to what became of the request, for "now ... say".
+save() {
+    : > "$pending"
+    why="Not saved: the sessions are being restored; they are saved after"
+    if [ -n "$(opt @autosave-failed)" ]; then
+        why="Not saved: the restore when tmux started failed; saves are off until prefix + Ctrl-r restores"
+        return 0
+    fi
+    [ -n "$(opt @autosave-ready)" ] || return 0
+    restoring && return 0
+    local script; script="$(opt @resurrect-save-script-path)"
+    why="Not saved: tmux-resurrect is not installed"
+    [ -n "$script" ] && [ -x "$script" ] || return 0
+    why="A save is running; it saves again after"
+    local dir; dir="$(resurrect_dir)"
+    # Checked again after the lock is let go: a mark left between the last check and that moment
+    # found the lock still held, so its save is this one's to make.
+    while [ -e "$pending" ]; do
+        lock_take || return 0
+        trap 'lock_drop' EXIT
+        while [ -e "$pending" ] && ! restoring; do
+            rm -f "$pending"
+            # tmux-resurrect's save exits 0 even when it could not write, so a save counts only
+            # if "last" still names a file that isn't empty, in a folder it can write to.
+            if "$script" quiet >/dev/null 2>&1 && [ -s "$dir/last" ] && [ -w "$dir" ]; then
+                tmux set-option -gq @autosave-last "$(date +%s)"
+                why="Sessions saved"
+            else
+                why="Not saved: tmux-resurrect's save failed"
+            fi
+            # Hold the lock into the next second, so the next save gets a file name of its own.
+            next_second "$(date +%s)"
+        done
+        lock_drop
+        trap - EXIT
+        restoring && return 0
+    done
+    return 0
+}
+
+# Let the lock go, only if it is still this process's: one taken over is another's now.
+lock_drop() {
+    [ "$(cat "$lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$lock"
+    return 0
+}
+
+alive() {   # $1 = a process id: is it a tmux-autosave loop?
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null && ps -o command= -p "$1" 2>/dev/null | grep -q 'tmux-autosave start'
+}
+
+# Restore the last save, on a server that has just started and only once. A reload, or a new
+# loop after the old one died, finds @autosave-ready or @autosave-failed set and skips it; so
+# does a server that had been running a while before tmux-autosave was installed, which needs no
+# restore. Saves start only if the restore ran to its post-restore-all hook.
+startup_restore() {
+    [ -n "$(opt @autosave-ready)$(opt @autosave-failed)" ] && return 0
+    # A loop that died during the startup restore: that restore failed. The loop is not alive,
+    # or this start would have exited.
+    if [ -n "$(opt @autosave-starting)" ]; then
+        tmux set-option -gqu @autosave-starting
+        tmux set-option -gq @autosave-failed 1
+        return 0
+    fi
+    local started script
+    # Let the rest of the config finish loading, local.conf included, which may set @resurrect-dir.
+    sleep 1
+    started="$(num "$(tmux display-message -p '#{start_time}' 2>/dev/null)" 0)"
+    if [ $(( $(date +%s) - started )) -lt 60 ] && [ "$(opt @autosave-restore)" != off ] \
+       && [ -e "$(resurrect_dir)/last" ]; then
+        tmux set-option -gq @autosave-starting "$$"
+        tmux set-option -gqu @autosave-restored
+        script="$(opt @resurrect-restore-script-path)"
+        [ -n "$script" ] && [ -x "$script" ] && "$script" >/dev/null 2>&1
+        tmux set-option -gqu @autosave-restoring
+        tmux set-option -gqu @autosave-starting
+        if [ -z "$(opt @autosave-restored)" ]; then
+            tmux set-option -gq @autosave-failed 1
+            return 0
+        fi
+    fi
+    tmux set-option -gq @autosave-ready 1
+    # Save what was asked for while the restore ran: the windows it made, and any made meanwhile.
+    [ -e "$pending" ] && save
+    return 0
+}
+
+case "$cmd" in
+start)
+    # Claim the loop under a lock, so two starts at once can't both restore. The lock is held
+    # for a moment only, so one a minute old was left by a process that died.
+    if ! mkdir "$lock.start" 2>/dev/null; then
+        older "$lock.start" 1 || exit 0
+        rmdir "$lock.start" 2>/dev/null; mkdir "$lock.start" 2>/dev/null || exit 0
+    fi
+    if alive "$(opt @autosave-loop)"; then rmdir "$lock.start"; exit 0; fi
+    tmux set-option -gq @autosave-loop "$$"
+    rmdir "$lock.start"
+    startup_restore
+    # Sleep in steps of at most a minute, to notice soon when the server has stopped or a newer
+    # loop has taken over.
+    next=$(( $(date +%s) + interval ))
+    while [ "$(tmux display-message -p '#{pid}' 2>/dev/null)" = "$server_pid" ] \
+          && [ "$(opt @autosave-loop)" = "$$" ]; do
+        now=$(date +%s)
+        if [ "$now" -ge "$next" ]; then
+            save
+            next=$(( now + interval ))
+        else
+            step=$(( next - now )); [ "$step" -gt 60 ] && step=60
+            sleep "$step"
+        fi
+    done
+    ;;
+now)
+    why=""
+    save
+    tell "$why"
+    ;;
+restore-begin)
+    # The mark is the restore's process id: these hooks run inside tmux-resurrect's restore.sh.
+    tmux set-option -gq @autosave-restoring "$PPID"
+    # Wait for a save already running to finish, so the restore never reads "last" while a save
+    # moves it. A save checks the mark set above before each run, under the lock.
+    while [ -d "$lock" ] && ! stale; do sleep 0.2; done
+    ;;
+restore-end)
+    tmux set-option -gqu @autosave-restoring
+    tmux set-option -gq @autosave-restored 1
+    # The startup restore turns saves on itself. A restore run by hand turns them on, after a
+    # failed startup restore, and saves, which also saves anything asked for while it ran.
+    alive "$(opt @autosave-starting)" && exit 0
+    tmux set-option -gqu @autosave-failed
+    tmux set-option -gq @autosave-ready 1
+    save
+    ;;
+status)
+    # Warn when the last save is more than two intervals old, counting from the server's start
+    # before the first save, or when tmux-resurrect's "last" file is missing after a save.
+    [ -n "$(opt @resurrect-save-script-path)" ] || exit 0
+    if [ -n "$(opt @autosave-failed)" ]; then
+        printf '#[fg=white,bg=red] restore failed: saves off #[default] '
+        exit 0
+    fi
+    now=$(date +%s)
+    last="$(num "$(opt @autosave-last)" 0)"
+    if [ "$last" -gt 0 ] && [ ! -e "$(resurrect_dir)/last" ]; then
+        printf '#[fg=white,bg=red] no saved sessions #[default] '
+        exit 0
+    fi
+    [ "$last" -gt 0 ] || last="$(num "$(tmux display-message -p '#{start_time}' 2>/dev/null)" "$now")"
+    age=$(( now - last ))
+    [ "$age" -gt $(( 2 * interval )) ] || exit 0
+    printf '#[fg=white,bg=red] last save %dm ago #[default] ' $(( age / 60 ))
+    ;;
+esac

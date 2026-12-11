@@ -102,6 +102,9 @@ jobs:
           fi
           bash tests/test_tmux_tab.sh
 
+      - name: tmux sessions save on a timer and on new windows
+        run: bash tests/test_tmux_autosave.sh
+
       - name: Git identity routing, on hand-placed files
         run: bash tests/test_git_identity.sh
 
