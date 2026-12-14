@@ -96,7 +96,7 @@ bash dotfiles/setup.sh
   `--append-system-prompt-file` keeps that flag, with the file's absolute path, so it keeps its
   role past its next `/clear`. On macOS, where `ps` joins the arguments with spaces, the flag isn't
   kept. Restore types the command into a shell, so of Claude Code commands it restores only those
-  two forms, and only a path of letters, digits and `. _ / ~ -` in a file that exists
+  two forms, and only a path of ASCII letters, digits and `. _ / ~ -` in a file that exists
 - `tmux-autosave`, at `~/.local/bin/tmux-autosave`, which restores and saves your tmux sessions
   with tmux-resurrect, in place of tmux-continuum. The sample `tmux.conf` starts it as the tmux
   server loads the file. When the server has just started, it restores the last save. Then it
@@ -110,19 +110,6 @@ bash dotfiles/setup.sh
   server you start with `tmux -L` leaves the saved sessions alone. When the last save is over
   half an hour old, the file it wrote is gone, or saves are off, the right end of the status
   line says so in red. A reload doesn't start a second timer or restore again
-- `boss`, at `~/.local/bin/boss`, which starts the boss session, a Claude Code session that
-  coordinates the others through the boss skill. It runs Claude Code in your home folder, named
-  `boss`, with the skill's role loaded and `/boss` as its first prompt:
-  `claude -n boss --append-system-prompt-file ~/.claude/skills/boss/role.md "/boss"`. With
-  `CLAUDE_SKILLS_DIR` set, the role comes from `boss/role.md` there instead. The role is a system
-  prompt, which Claude Code takes only at launch, so a session started any other way runs
-  without it. Run `boss` in a tab of its own to start the boss the first time, and again after
-  its tab was closed. After tmux restarts or the machine reboots you don't need it:
-  `tmux-resurrect-claude` saved the session with its role file, and the restore resumes it with
-  both. That needs a role path of letters, digits and `. _ / ~ -` only, as for any role file. On
-  macOS the role file isn't saved, so run `boss` there again instead. Without the
-  skill, `boss` prints one line naming the missing `role.md` and exits 1, starting nothing. This
-  repo doesn't install skills: install the boss skill first
 - on a machine that has Codex (`~/.codex` exists), any keys `codex/config.toml` sets, set in place
   in `~/.codex/config.toml`. It isn't a link, because Codex writes its trusted-folder list into it.
   As shipped, `codex/config.toml` sets no key, so the file isn't touched. The merge only sets keys,
@@ -675,7 +662,6 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 bash tests/test_line_budget.sh
 bash tests/test_readme_commands.sh
 bash tests/test_statusline.sh
-bash tests/test_boss.sh
 bash tests/test_tmux_tab.sh
 bash tests/test_tmux_autosave.sh
 bash tests/test_git_identity.sh            # and: bash tests/test_git_identity.sh installed
@@ -700,7 +686,6 @@ They run on fictional accounts: `alice`, the organization `acme`, `bob` and `car
 |---|---|
 | `tests/test_setup.sh` | a link that dangles, a machine-specific file created or left where it should not be, a run that is not repeatable, a hook that has stopped denying what it exists to deny, settings that grant a blanket permission, `--user-instructions`, the settings merge and drift stop, `--codex-instructions` and the `AGENTS.md` it generates, starter files, moving a checkout, someone's file being lost or replaced, and skills being installed |
 | `tests/test_claude_resume.py` | `claude-resume` against fake sessions and a stub `claude`: the title it picks, the order, the word filter, that the session resumes in its own folder, that a cancel, a bad answer, a missing folder or a missing `claude` starts nothing, a title the output can't encode, and the Windows launch, forced on, which waits for `claude` and returns its status |
-| `tests/test_boss.sh` | `boss` against a stub `claude`: that it starts in your home folder with the name, the role file and `/boss`; `CLAUDE_SKILLS_DIR`, relative or not; and that without the skill it says so in one line, exits 1 and starts nothing |
 | `tests/test_tmux_resurrect_claude.py` | `tmux-resurrect-claude` against a sample save file and stub `tmux` and `ps`: each Claude Code pane, whether a shell's child or the pane's own process, saved as a resume of its open session; every other line and an unplaced pane left byte for byte; a session file naming another pid, one from an earlier process with the same pid or, with no `/proc`, one whose pid now runs another program, an id that could run more, and an unreadable file all ignored; a failure that still exits 0; that `tmux.conf` runs it; and, through tmux-resurrect's own matcher when it is installed, that of Claude Code commands restore runs only `claude --resume <id>`, with or without a safe `--append-system-prompt-file` path; and, on Linux, a role file kept in either flag form and from a relative path, but dropped for a path with a space, shell syntax or a trailing newline, a missing file, a flag with no path, or flag-shaped text after `--` or as `--append-system-prompt`'s value |
 | `tests/test_guard_codex_exec.py` | the codex guard, running the real script in a subprocess. Every assertion is on the decision the hook returns, never its wording: searching a message for "deny" also matches a message explaining why something was allowed |
 | `tests/test_merge_settings.py` | the merge rules, the parsed comparison, and what counts as drift |

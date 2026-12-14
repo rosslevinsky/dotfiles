@@ -720,7 +720,6 @@ each_ordinary() {         # $1 = the function to call with a source and a destin
     "$1" "$DOTFILES/bin/claude-resume" ~/.local/bin/claude-resume
     "$1" "$DOTFILES/bin/tmux-resurrect-claude" ~/.local/bin/tmux-resurrect-claude
     "$1" "$DOTFILES/bin/tmux-autosave" ~/.local/bin/tmux-autosave
-    "$1" "$DOTFILES/bin/boss" ~/.local/bin/boss
     "$1" "$CLAUDE_MD_SOURCE" ~/.claude/CLAUDE.md
     "$1" "$DOTFILES/tmux/tmux.conf" ~/.tmux.conf
     [ ! -d "$CODEX_DIR" ] || "$1" "$DOTFILES/codex/hooks.json" "$CODEX_DIR/hooks.json"
@@ -858,8 +857,22 @@ place_file "$DOTFILES/bin/tmux-resurrect-claude" ~/.local/bin/tmux-resurrect-cla
 # --- tmux-autosave: saves the tmux sessions on a timer and on new windows; tmux.conf runs it ---
 place_file "$DOTFILES/bin/tmux-autosave" ~/.local/bin/tmux-autosave
 
-# --- boss: starts the boss session with its role ---
-place_file "$DOTFILES/bin/boss" ~/.local/bin/boss
+# --- boss: retired. The boss skill starts itself now, with its own boss.py start. ---
+# Removes only the launcher this repo installed: a link to its old source here, a link to
+# bin/boss in the old checkout under --replace-links-from, or a byte-identical copy of the one
+# version released, matched by cksum. Anything else at that path is the person's own and stays.
+RETIRED_BOSS=~/.local/bin/boss
+retired_boss=""
+if [ -L "$RETIRED_BOSS" ]; then
+    boss_target="$(readlink "$RETIRED_BOSS")"
+    boss_old=""
+    case "$boss_target" in */bin/boss) ! is_old_link "$RETIRED_BOSS" || boss_old=1 ;; esac
+    if [ "$boss_target" = "$DOTFILES/bin/boss" ] || [ -n "$boss_old" ]; then
+        rm -f "$RETIRED_BOSS"; retired_boss=1
+    fi
+elif [ -f "$RETIRED_BOSS" ] && [ "$(cksum < "$RETIRED_BOSS")" = "2650630794 1202" ]; then
+    rm -f "$RETIRED_BOSS"; retired_boss=1
+fi
 
 # No git hooks are installed. The lines Claude Code adds to commits are a setting,
 # `attribution`, which the overlay can set. Installing a commit-msg hook means pointing
@@ -1016,7 +1029,8 @@ echo "  ~/.claude/hooks/tmux-tab.sh $sep $DOTFILES/claude/hooks/tmux-tab.sh"
 echo "  ~/.local/bin/claude-resume $sep $DOTFILES/bin/claude-resume"
 echo "  ~/.local/bin/tmux-resurrect-claude $sep $DOTFILES/bin/tmux-resurrect-claude"
 echo "  ~/.local/bin/tmux-autosave $sep $DOTFILES/bin/tmux-autosave"
-echo "  ~/.local/bin/boss $sep $DOTFILES/bin/boss"
+[ -z "$retired_boss" ] ||
+    echo "  ~/.local/bin/boss removed: the boss skill starts the boss itself now"
 report_unless_kept() {    # $1 = the name in the report, $2 = source
     case "$kept_files" in
         *"Kept your $1."*) ;;

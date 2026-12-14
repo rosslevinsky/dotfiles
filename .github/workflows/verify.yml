@@ -89,9 +89,6 @@ jobs:
       - name: setup.sh against a throwaway HOME
         run: bash tests/test_setup.sh
 
-      - name: boss starts the boss session with its role
-        run: bash tests/test_boss.sh
-
       - name: Status line wraps to the terminal width
         run: bash tests/test_statusline.sh
 

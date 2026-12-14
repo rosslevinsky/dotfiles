@@ -192,9 +192,11 @@ class TmuxResurrectClaudeTest(unittest.TestCase):
                          pane(1, "claude", f"claude --resume aaaa-1111 --append-system-prompt-file {role}"))
 
     @unittest.skipUnless(Path("/proc/self/cmdline").exists(), "needs /proc")
-    def test_a_boss_session_started_by_bin_boss_keeps_its_role(self):
-        # bin/boss runs: claude -n boss --append-system-prompt-file <role> /boss. The name and the
-        # first prompt aren't saved; the resume with the role is, and restore accepts it.
+    def test_a_named_session_with_a_first_prompt_keeps_its_role(self):
+        # The boss skill starts the boss as:
+        #   claude -n boss --append-system-prompt-file <role> /boss
+        # The name and the first prompt aren't saved; the resume with the role is, and restore
+        # accepts it.
         role = self.role()
         line = self.role_pane("-n", "boss", "--append-system-prompt-file", str(role), "/boss")
         self.assertEqual(line, pane(1, "claude", f"claude --resume aaaa-1111 --append-system-prompt-file {role}"))

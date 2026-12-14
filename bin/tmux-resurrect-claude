@@ -20,8 +20,8 @@ A process started with --append-system-prompt-file keeps that flag in the saved 
 `claude --resume <id> --append-system-prompt-file <absolute path>`, so a restored session keeps its
 role past its next /clear. The flag is read from /proc/<pid>/cmdline, which keeps the arguments
 apart, and a relative path is resolved against /proc/<pid>/cwd. It is kept only when the absolute
-path has nothing but letters, digits and . _ / ~ - in it and the file exists, since restore types
-the command into a shell; any other path is dropped, not quoted, and the bare resume is saved.
+path has nothing but ASCII letters, digits and . _ / ~ - in it and the file exists, since restore
+types the command into a shell; any other path is dropped, not quoted, and the bare resume is saved.
 Without /proc, as on macOS, ps joins the arguments with spaces, so the flag can't be read without
 guessing, and the bare resume is saved.
 

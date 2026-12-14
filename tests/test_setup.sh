@@ -114,7 +114,6 @@ check "tab-color hook resolves"        "resolves '$H/.claude/hooks/tmux-tab.sh'"
 check "claude-resume resolves"         "resolves '$H/.local/bin/claude-resume' && [ -x '$H/.local/bin/claude-resume' ]"
 check "tmux-resurrect-claude resolves" "resolves '$H/.local/bin/tmux-resurrect-claude' && [ -x '$H/.local/bin/tmux-resurrect-claude' ]"
 check "tmux-autosave resolves"         "resolves '$H/.local/bin/tmux-autosave' && [ -x '$H/.local/bin/tmux-autosave' ]"
-check "boss resolves"                  "resolves '$H/.local/bin/boss' && [ -x '$H/.local/bin/boss' ]"
 OUT="$(env -i PATH="/usr/bin:/bin" HOME="$H" CLAUDE_SKILLS_DIR="$H/.claude/skills" bash "$DOTFILES/setup.sh" 2>&1)"
 check "a PATH without ~/.local/bin is reported" "printf '%s' \"\$OUT\" | grep -qF 'Missing: ~/.local/bin on PATH'"
 OUT="$(env -i PATH="$H/.local/bin:/usr/bin:/bin" HOME="$H" CLAUDE_SKILLS_DIR="$H/.claude/skills" bash "$DOTFILES/setup.sh" 2>&1)"
@@ -213,7 +212,7 @@ HC="$(new_home)"; mkdir -p "$HC/repos"
 run_setup "$HC" --copy
 check "copy mode leaves no symlinks"   "[ \"\$(find '$HC' -type l | wc -l)\" -eq 0 ]"
 check "copy mode still creates files"  "[ -f '$HC/.claude/CLAUDE.md' ] && [ -f '$HC/.tmux.conf' ]"
-check "copy keeps the exec bit"        "[ -x '$HC/.claude/statusline-command.sh' ] && [ -x '$HC/.local/bin/claude-resume' ] && [ -x '$HC/.local/bin/tmux-resurrect-claude' ] && [ -x '$HC/.local/bin/tmux-autosave' ] && [ -x '$HC/.local/bin/boss' ]"
+check "copy keeps the exec bit"        "[ -x '$HC/.claude/statusline-command.sh' ] && [ -x '$HC/.local/bin/claude-resume' ] && [ -x '$HC/.local/bin/tmux-resurrect-claude' ] && [ -x '$HC/.local/bin/tmux-autosave' ]"
 check "copy content matches source"    "cmp -s '$DOTFILES/claude/CLAUDE.md' '$HC/.claude/CLAUDE.md'"
 
 echo "== the two modes convert in both directions =="
@@ -1397,6 +1396,45 @@ unset CX_CODEX_HOME
 
 # Last, after every identity case: none of them may have touched the real HOME.
 check "live HOME untouched after the identity cases" "[ \"\$(cat $LIVE_SNAP)\" = \"\$(live_snapshot)\" ]"
+
+echo "== the retired boss launcher is removed, and only that =="
+# setup.sh no longer installs ~/.local/bin/boss; the boss skill starts the boss itself. It removes
+# what it installed before: a link to bin/boss here, or a copy of the one version released, which
+# tests/fixtures/released-bin-boss holds. Anything else at that path is the person's own.
+boss_home() {             # $1 = what to put at ~/.local/bin/boss: link, released, own, other, none
+  local h; h="$(new_home)"; mkdir -p "$h/.local/bin"
+  case "$1" in
+    link)     ln -s "$DOTFILES/bin/boss" "$h/.local/bin/boss" ;;
+    released) cp "$DOTFILES/tests/fixtures/released-bin-boss" "$h/.local/bin/boss" ;;
+    own)      printf '#!/bin/sh\necho mine\n' > "$h/.local/bin/boss" ;;
+    other)    ln -s /bin/sh "$h/.local/bin/boss" ;;
+  esac
+  printf '%s' "$h"
+}
+boss_run() {              # $1 = HOME, $2.. = extra flags; prints setup.sh's report
+  local h="$1"; shift
+  env -i PATH="$PATH" HOME="$h" CLAUDE_SKILLS_DIR="$h/.claude/skills" bash "$DOTFILES/setup.sh" "$@" 2>&1
+}
+HB="$(boss_home link)"; OUT="$(boss_run "$HB")"
+check "a link to the old bin/boss is removed" "absent '$HB/.local/bin/boss'"
+check "  and the report says so" "printf '%s' \"\$OUT\" | grep -qF '~/.local/bin/boss removed'"
+HB="$(boss_home released)"; boss_run "$HB" >/dev/null
+check "a copy of the released bin/boss is removed" "absent '$HB/.local/bin/boss'"
+HB="$(boss_home own)"; OUT="$(boss_run "$HB")"
+check "a boss of your own is kept" "grep -qx 'echo mine' '$HB/.local/bin/boss'"
+check "  and the report doesn't mention it" "! printf '%s' \"\$OUT\" | grep -qF 'bin/boss'"
+HB="$(boss_home other)"; boss_run "$HB" >/dev/null
+check "a link to something else is kept" "[ \"\$(readlink '$HB/.local/bin/boss')\" = /bin/sh ]"
+HB="$(boss_home none)"; OLD="$(cd "$HB" && pwd -P)/olddot"
+ln -s "$OLD/bin/boss" "$HB/.local/bin/boss"; boss_run "$HB" --replace-links-from "$OLD" >/dev/null
+check "with --replace-links-from, a link to the old bin/boss is removed" "absent '$HB/.local/bin/boss'"
+HB="$(boss_home none)"; OLD="$(cd "$HB" && pwd -P)/olddot"
+ln -s "$OLD/my-scripts/boss" "$HB/.local/bin/boss"; boss_run "$HB" --replace-links-from "$OLD" >/dev/null
+check "  but a link to anything else in the old checkout is kept" \
+  "[ \"\$(readlink '$HB/.local/bin/boss')\" = '$OLD/my-scripts/boss' ]"
+HB="$(boss_home none)"; OUT="$(boss_run "$HB")"
+check "with nothing there, nothing is reported" \
+  "absent '$HB/.local/bin/boss' && ! printf '%s' \"\$OUT\" | grep -qF 'bin/boss'"
 
 echo "== setup.sh names no repository that does not exist =="
 # A repository reference specifically: an instruction to clone something that was never

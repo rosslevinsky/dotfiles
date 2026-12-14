@@ -5,6 +5,16 @@ the month. So `v2026.11.0` is that month's first release, and `v2026.11.1` its s
 
 Each section says what someone using this setup would notice. The newest release is first.
 
+## [2026.12.5] - 2026-12-14
+
+- `boss` is gone from this repo: the boss skill now starts the boss itself. Run
+  `python3 ~/.claude/skills/boss/boss.py start` in a tmux tab, or add an alias such as
+  `alias boss='python3 ~/.claude/skills/boss/boss.py start'`. `setup.sh` removes the
+  `~/.local/bin/boss` it installed and leaves a file of your own there alone. Update the boss
+  skill first: one without `start` is started with
+  `claude -n boss --append-system-prompt-file ~/.claude/skills/boss/role.md "/boss"`. On Linux, a
+  boss that tmux restores keeps its role as before.
+
 ## [2026.12.4] - 2026-12-11
 
 - With the sample `tmux.conf`, a new script, `tmux-autosave`, restores and saves your tmux
