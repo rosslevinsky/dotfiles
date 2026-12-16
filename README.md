@@ -50,7 +50,7 @@ bash dotfiles/setup.sh
 - `~/.claude/settings.json`, generated from `claude/settings.json` and your overlay
 - the status line, `~/.claude/statusline-command.sh`
 - the codex guard hook, `~/.claude/hooks/guard-codex-exec.py`, which refuses a `codex exec`
-  that would hang waiting on stdin
+  that would hang waiting on stdin. Claude Code and Codex both run this one copy
 - the tab-color hook, `~/.claude/hooks/tmux-tab.sh`. In tmux, it colors a Claude Code or Codex
   session's tab by what the session needs: red while a permission prompt or a question waits for you, yellow when the
   turn ended with a question, green when it ended without one, and blue while it works, including
@@ -116,9 +116,10 @@ bash dotfiles/setup.sh
   so a key removed from `codex/config.toml` keeps its last value there
 - with `--codex-instructions <file>`, on a machine that has Codex, `~/.codex/AGENTS.md`, generated
   from the files you name. See *Codex's instructions*
-- on a machine that has Codex, `~/.codex/hooks.json`, which runs the tab-color hook in Codex.
-  Codex runs it only once you trust it in `/hooks`, and the report says so. One you already have
-  stays in its place, since Codex reads only that one file and moving it would turn your hooks off
+- on a machine that has Codex, `~/.codex/hooks.json`, which runs the tab-color hook and the codex
+  guard in Codex. Codex runs them only once you trust them in `/hooks`, and the report says so.
+  One you already have stays in its place, since Codex reads only that one file and moving it
+  would turn your hooks off
 - the starter files described below
 
 **Make the samples yours before you edit them.** With links, `~/.claude/CLAUDE.md` and
@@ -208,8 +209,14 @@ longer matches this repo, so it counts as yours until you delete it.
   either, counts as this run's own and is replaced. Anything else at `~/.claude/CLAUDE.md` stays,
   and the report names the file that wasn't installed. A named file must exist.
 - **Your own Codex `hooks.json`** stays in place the same way. Codex reads only that one file, so
-  moving it aside would turn your hooks off. To use the tab colors, add the entries from
-  `codex/hooks.json` to yours.
+  moving it aside would turn your hooks off. To use the tab colors and the codex guard, add the
+  entries from `codex/hooks.json` to yours. If Codex blocks commands with "can't open file
+  '…/.codex/hooks/guard-codex-exec.py'", your `~/.codex/hooks.json` names a guard script that
+  isn't there; Codex's import from Claude Code is one way to get such a file. Move it aside with
+  `mv -n ~/.codex/hooks.json ~/.codex/hooks.json.$(date +%Y%m%d%H%M%S)` and run `setup.sh` again
+  to get this repo's. To keep other hooks from the old file, first make `~/.codex/hooks.json` a
+  file of your own, as *Make the samples yours* shows: with links it points into this checkout.
+  Then add those hooks to it, and trust them in `/hooks`.
 - **Any other file or link that isn't this repo's** is moved to `<destination>.pre-dotfiles`,
   or `.pre-dotfiles.N` when that name is taken, and the report names it. Nothing is deleted.
 - **`~/.claude/settings.json`** stops the run instead; see *Settings*.

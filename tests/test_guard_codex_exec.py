@@ -298,6 +298,48 @@ class Allows(unittest.TestCase):
         self.assertAllowed("python3 tools/run_codex.py --idle 900")
 
 
+class CodexPayload(unittest.TestCase):
+    """Codex runs the same script from ~/.codex/hooks.json, so its payload must work too.
+
+    The payload is the one codex-cli 0.177.1 sent a PreToolUse hook on its shell tool,
+    with only the ids and paths shortened. Codex reports that tool as "Bash", puts the
+    command in tool_input.command, and obeys this hook's permissionDecision "deny".
+    """
+
+    @staticmethod
+    def decide_codex(command):
+        payload = {
+            "session_id": "01a27dca-0fa3-7dc0-b1e6-11212d889cc8",
+            "turn_id": "01a27dca-1255-7180-8347-a7f3dec42ca2",
+            "transcript_path": "/home/user/.codex/sessions/rollout.jsonl",
+            "cwd": "/home/user/work",
+            "hook_event_name": "PreToolUse",
+            "model": "gpt-6.3-astra",
+            "permission_mode": "default",
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "tool_use_id": "exec-cf2ebeb2-0d28-402f-9e0f-4a5d1126a50f",
+        }
+        proc = subprocess.run(["python3", HOOK], input=json.dumps(payload),
+                              capture_output=True, text=True, timeout=15)
+        if proc.returncode != 0:
+            raise AssertionError(f"hook exited {proc.returncode}: {proc.stderr}")
+        out = proc.stdout.strip()
+        if not out:
+            return "allow"
+        return json.loads(out)["hookSpecificOutput"]["permissionDecision"]
+
+    def test_unguarded_exec_is_denied(self):
+        self.assertEqual("deny", self.decide_codex('codex exec "say hi"'))
+
+    def test_a_command_naming_codex_is_allowed(self):
+        self.assertEqual("allow", self.decide_codex("echo codex-allowed-check"))
+
+    def test_a_guarded_exec_is_allowed(self):
+        self.assertEqual("allow", self.decide_codex(
+            'timeout 600 codex exec "say hi" < /dev/null > out.txt 2>&1'))
+
+
 class Robustness(unittest.TestCase):
     """The hook runs on every Bash call. It must never be the thing that breaks one."""
 

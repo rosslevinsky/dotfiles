@@ -906,9 +906,11 @@ if [ -d "$CODEX_DIR" ]; then
     fi
 fi
 
-# hooks.json runs the tab-color hook in Codex, from ~/.claude/hooks/tmux-tab.sh. Codex reads one
-# hooks.json per folder, so one of your own is kept, not moved aside: that would turn your
-# hooks off. Codex runs a hook only once you trust it in /hooks, and asks again when one changes.
+# hooks.json runs the tab-color hook and the codex guard in Codex, from ~/.claude/hooks/. Codex
+# reads one hooks.json per folder, so one of your own is kept, not moved aside: that would turn
+# your hooks off. Codex runs a hook only once you trust it in /hooks, and asks again when one
+# changes. Codex keys that trust by each entry's place in its event's list, so add a new entry
+# after the ones there: one put first would move them all and ask you to trust them again.
 codex_hooks=""
 if [ -d "$CODEX_DIR" ]; then
     place_unless_own "$DOTFILES/codex/hooks.json" "$CODEX_DIR/hooks.json" "$CODEX_DIR/hooks.json"

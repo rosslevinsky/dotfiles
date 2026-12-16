@@ -5,6 +5,21 @@ the month. So `v2026.11.0` is that month's first release, and `v2026.11.1` its s
 
 Each section says what someone using this setup would notice. The newest release is first.
 
+## [2026.12.6] - 2026-12-16
+
+- Codex now runs the codex guard too: `~/.codex/hooks.json` refuses a `codex exec` that could hang
+  waiting on stdin, as Claude Code already did. It runs `~/.claude/hooks/guard-codex-exec.py`, the
+  copy `setup.sh` already installs. Codex asks you to trust the new hook in `/hooks` once. If
+  Codex blocks commands with "can't open file '…/.codex/hooks/guard-codex-exec.py'", your
+  `~/.codex/hooks.json` names a guard script that isn't there, and `setup.sh` keeps that file as
+  your own. Move it aside, run `setup.sh` again, and copy back any other hooks you want from it;
+  see *Your own Codex `hooks.json`* in the README.
+- A Claude Code or Codex tab now colors when its session's PATH finds another tmux first. A
+  window started with a short PATH, such as `/bin:/usr/bin:/usr/local/bin`, found the system's
+  older tmux before the newer one running the server, and that older client could not talk to the
+  server, so the tab never colored and nothing said why. The tab-color hook now uses the binary of
+  the server named in `$TMUX`.
+
 ## [2026.12.5] - 2026-12-14
 
 - `boss` is gone from this repo: the boss skill now starts the boss itself. Run

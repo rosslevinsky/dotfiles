@@ -1,5 +1,5 @@
 {
-  "description": "Colors the tmux tab by what the session needs from you. See ~/.claude/hooks/tmux-tab.sh.",
+  "description": "Colors the tmux tab by what the session needs from you, and refuses a codex exec that could hang. See ~/.claude/hooks/tmux-tab.sh and ~/.claude/hooks/guard-codex-exec.py.",
   "hooks": {
     "PreToolUse": [
       {
@@ -8,6 +8,16 @@
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/tmux-tab.sh ask",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(cat); case \"$f\" in *'\"tool_input\":'*codex*) printf '%s' \"$f\" | python3 ~/.claude/hooks/guard-codex-exec.py ;; esac",
             "timeout": 5
           }
         ]

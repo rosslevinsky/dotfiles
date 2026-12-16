@@ -314,6 +314,24 @@ check "hooks.json links to the repo's"          "[ \"\$(readlink '$CXH/.codex/ho
 check "  its commands name the installed script" "resolves '$CXH/.claude/hooks/tmux-tab.sh' && grep -qF 'bash ~/.claude/hooks/tmux-tab.sh ' '$CXH/.codex/hooks.json'"
 check "  the report names it"                   "cx_has '  $CXH/.codex/hooks.json -> $DOTFILES/codex/hooks.json'"
 check "  and says to trust it in /hooks"        "cx_has 'only once you trust them: open /hooks in Codex'"
+# The guard entry, run as Codex runs it: its command under sh, with this home's installed copy
+# and the payload codex-cli 0.177.1 sends. Its transcript_path holds ".codex", so the prefilter
+# must look only at what follows "tool_input":, or every command would start the script.
+cx_hooks_get() { python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(eval(sys.argv[2]))" "$CXH/.codex/hooks.json" "$1"; }
+cx_guard_cmd() { cx_hooks_get "[e for e in d['hooks']['PreToolUse'] if e.get('matcher')=='^Bash\$'][0]['hooks'][0]['command']"; }
+cx_payload() { python3 -c "import json,sys;print(json.dumps({'session_id':'s','turn_id':'t','transcript_path':'/home/user/.codex/sessions/rollout.jsonl','cwd':'/home/user/work','hook_event_name':'PreToolUse','model':'m','permission_mode':'default','tool_name':'Bash','tool_input':{'command':sys.argv[1]},'tool_use_id':'exec-1'},separators=(',',':')))" "$1"; }
+cx_guard() { cx_payload "$1" | env -i PATH="$PATH" HOME="$2" sh -c "$(cx_guard_cmd)" 2>&1; }
+cx_decision() { python3 -c "import json,sys;print(json.load(sys.stdin)['hookSpecificOutput']['permissionDecision'])"; }
+# Codex keys hook trust by each entry's place in its event's list, so the question hook keeps 0.
+check "the question hook keeps its place"        "[ \"\$(cx_hooks_get \"d['hooks']['PreToolUse'][0]['matcher']\")\" = '^request_user_input' ]"
+check "the codex guard is wired on Bash"         "cx_guard_cmd | grep -qF 'python3 ~/.claude/hooks/guard-codex-exec.py'"
+check "  it runs the one copy in ~/.claude/hooks" "resolves '$CXH/.claude/hooks/guard-codex-exec.py' && absent '$CXH/.codex/hooks'"
+check "  it denies an unguarded codex exec"      "[ \"\$(cx_guard 'codex exec \"say hi\"' '$CXH' | cx_decision)\" = deny ]"
+check "  it allows a command that names codex"   "out=\"\$(cx_guard 'echo codex-allowed-check' '$CXH')\" && [ -z \"\$out\" ]"
+# In a home without the script, running it would fail; the prefilter must not get that far.
+CXN="$(new_home)"
+check "  it doesn't run the script without codex" "out=\"\$(cx_guard 'ls' '$CXN')\" && [ -z \"\$out\" ]"
+check "    (it would fail if it did)"            "! cx_guard 'echo codex' '$CXN' >/dev/null"
 # tree_snap comes later in this file; snap (above) covers files and links, find the folders.
 cx_snap() { (cd "$1" && find . -type d | sort) && snap "$1"; }
 CXS="$(cx_snap "$CXH")"; cx_run "$CXH"

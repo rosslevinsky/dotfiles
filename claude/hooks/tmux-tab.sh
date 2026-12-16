@@ -79,7 +79,37 @@ BLUE='bg=colour25,fg=white'
 # and runs these hooks too, so its end would clear the tab of the session that started it.
 # Claude Code names a headless run sdk-* in CLAUDE_CODE_ENTRYPOINT, and the hook leaves it alone.
 case ${CLAUDE_CODE_ENTRYPOINT:-} in sdk*) cat >/dev/null; exit 0 ;; esac
-[ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1 || { cat >/dev/null; exit 0; }
+
+# Every tmux command goes to the binary of the server named in $TMUX, not the first tmux on PATH.
+# A session can inherit a PATH whose first tmux is another one: a window started with a short
+# PATH such as /bin:/usr/bin:/usr/local/bin finds the system's older tmux before the newer one
+# that runs the server. An older client can't talk to a newer server, so each command fails,
+# the owner check below passes because it can't read the pane, and the tab never colors.
+#
+# $TMUX is "socket,server pid,session". On Linux the script runs /proc/<pid>/exe itself, which
+# still works after an upgrade replaced the file. Elsewhere ps names the program, but by the name
+# it was started with, a bare "tmux" when PATH found it, so lsof's first txt entry, the program's
+# file, gives the path then. The program must be named tmux, so a pid now used by some other
+# program, even one named tmux-something, is never run. Otherwise the tmux on PATH is used:
+# type -P finds only a file, never a tmux function the environment may carry, which the wrapper
+# below would call forever.
+server_tmux() {
+  local pid exe=
+  pid=${TMUX%,*}; pid=${pid##*,}
+  case $pid in ''|0|*[!0-9]*) pid= ;; esac
+  if [ -n "$pid" ] && [ -e "/proc/$pid/exe" ]; then
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
+    case ${exe##*/} in tmux|"tmux (deleted)") [ -x "/proc/$pid/exe" ] && { printf '%s\n' "/proc/$pid/exe"; return 0; } ;; esac
+  elif [ -n "$pid" ]; then
+    exe=$(ps -o comm= -p "$pid" 2>/dev/null)
+    case $exe in /*) ;; *) exe=$(lsof -a -p "$pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1) ;; esac
+    case ${exe##*/} in tmux) [ -f "$exe" ] && [ -x "$exe" ] && { printf '%s\n' "$exe"; return 0; } ;; esac
+  fi
+  type -P tmux
+}
+[ -n "${TMUX_PANE:-}" ] && TMUX_BIN=$(server_tmux 2>/dev/null) && [ -n "$TMUX_BIN" ] \
+  || { cat >/dev/null; exit 0; }
+tmux() { "$TMUX_BIN" "$@"; }
 input=$(cat)
 
 # Only the session that owns the pane may color its tab. Any process started from a pane inherits

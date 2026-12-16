@@ -319,6 +319,37 @@ check "outside tmux it does nothing"     "prep '' ''; printf '{}' | env -u TMUX_
 mkdir "$ROOT/nojq"
 for t in bash cat env tmux; do ln -s "$(command -v "$t")" "$ROOT/nojq/$t"; done
 nojq() { prep "$3" ""; printf '%s' "$2" | PATH="$ROOT/nojq" TMUX="$TMUXV" TMUX_PANE="$PANE" TMUX_TAB_SKIP_OWNER=1 CLAUDE_CODE_ENTRYPOINT=cli "$ROOT/nojq/bash" "$SCRIPT" "$1"; opt window-status-style; }
+# A session whose PATH finds an older tmux first, one that can't talk to the server, as a window
+# started with PATH=/bin:/usr/bin:...:/usr/local/bin does. The script must use the server's own
+# binary, which $TMUX names by the server's pid. With pid 0, as $TMUXV has, it falls back to PATH.
+mkdir "$ROOT/oldtmux"
+printf '#!/bin/sh\necho "server exited unexpectedly" >&2\nexit 1\n' > "$ROOT/oldtmux/tmux"; chmod +x "$ROOT/oldtmux/tmux"
+SPID="$(tmux -L "$S" display-message -p '#{pid}')"
+oldtmux() { prep "$RED" ""; printf '{}' | PATH="$ROOT/oldtmux:$PATH" TMUX="$SOCK,$1,0" TMUX_PANE="$PANE" TMUX_TAB_SKIP_OWNER=1 CLAUDE_CODE_ENTRYPOINT=cli bash "$SCRIPT" work; opt window-status-style; }
+check "an older tmux first on PATH: still blue"     "[ \"\$(oldtmux '$SPID')\" = '$BLUE' ]"
+check "  (without the server's pid, PATH decides)" "[ \"\$(oldtmux 0)\" = '$RED' ]"
+# A pid the server no longer has may belong to another program by now, which is never run. Here
+# that program is a working tmux under another name: run, it would color the tab.
+mkdir "$ROOT/other"; cp "$(command -v tmux)" "$ROOT/other/other"
+"$ROOT/other/other" -L "$S-o" -f /dev/null new-session -d -s o
+OTHER="$("$ROOT/other/other" -L "$S-o" display-message -p '#{pid}')"
+check "  a pid that isn't tmux's is never run"    "[ -n '$OTHER' ] && kill -0 '$OTHER' && [ \"\$(oldtmux '$OTHER')\" = '$RED' ]"
+"$ROOT/other/other" -L "$S-o" kill-server 2>/dev/null
+# A tmux function carried in the environment is not the tmux on PATH; the wrapper must not call it.
+fnhook() { prep "$RED" ""; ( tmux() { return 1; }; export -f tmux; printf '{}' | TMUX="$TMUXV" TMUX_PANE="$PANE" TMUX_TAB_SKIP_OWNER=1 CLAUDE_CODE_ENTRYPOINT=cli bash "$SCRIPT" work ) 2>/dev/null; opt window-status-style; }
+check "  an exported tmux function is passed over"  "[ \"\$(fnhook)\" = '$BLUE' ]"
+# An upgrade can replace the server's file while it runs. On Linux /proc still reaches it.
+if [ -d /proc/self ] && [ -e "/proc/$SPID/exe" ]; then
+  U="$S-up"; mkdir "$ROOT/up"; cp "$(readlink -f "/proc/$SPID/exe")" "$ROOT/up/tmux"
+  "$ROOT/up/tmux" -L "$U" -f /dev/null new-session -d -s u -x 80 -y 20
+  UPID="$("$ROOT/up/tmux" -L "$U" display-message -p '#{pid}')"
+  USOCK="$("$ROOT/up/tmux" -L "$U" display-message -p '#{socket_path}')"
+  UPANE="$("$ROOT/up/tmux" -L "$U" display-message -p -t u '#{pane_id}')"
+  rm "$ROOT/up/tmux"
+  printf '{}' | PATH="$ROOT/oldtmux:$PATH" TMUX="$USOCK,$UPID,0" TMUX_PANE="$UPANE" TMUX_TAB_SKIP_OWNER=1 CLAUDE_CODE_ENTRYPOINT=cli bash "$SCRIPT" work
+  check "  a server whose file was replaced: still blue" "[ \"\$('/proc/$UPID/exe' -S '$USOCK' show-options -wqv -t '$UPANE' window-status-style)\" = '$BLUE' ]"
+  "/proc/$UPID/exe" -S "$USOCK" kill-server 2>/dev/null
+fi
 check "no jq: a tool call is still blue" "[ \"\$(nojq work '{}' '$RED')\" = '$BLUE' ]"
 check "no jq: done is yellow"            "[ \"\$(nojq done \"\$(stop Done.)\" '')\" = '$YELLOW' ]"
 
